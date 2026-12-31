@@ -1,4 +1,56 @@
-# Tokies game template
+# Happy Little Trees
+
+A calm 3D day in a log cabin studio, built on the Tokies game template below. Paint beside Bob Ross:
+each tree, cloud, mountain and cabin dabbed on the canvas grows in the valley outside the window.
+
+## What there is to do, and how it feeds itself
+
+- **Paint.** Pick a brush, dip and mix colours, hold to grow a dab. It stands in the valley.
+- **Gather.** Every full-grown tree out there drops an acorn now and then, which glints gold in the
+  grass. Walk out of the door and over it to pick it up; it goes to the bowl by the window.
+- **Feed the squirrel.** It visits the sill five times a day. Give it an acorn and, a few seconds
+  later, it plants a new tree in the valley, which drops acorns of its own.
+- **Watch the weather.** Painted clouds make the afternoon shower heavier; the rain shakes acorns
+  loose five times as fast and wakes wildflowers (more for each cloud), then a rainbow comes out.
+- Also: wash the brush, chat with Bob, sit in the rocking chair and let the day go by.
+
+Four aims for the day are shown on the HUD (a card plus an `Aims` counter): paint a tree, cloud,
+peak and cabin; mix three colours; gather six acorns; have the squirrel plant two trees. None is
+needed and missing one costs nothing. The day lasts 5 to 7 minutes whatever the player does and
+always ends at sunset with `kit.end({ won: true })` and six result lines. Design notes:
+[DESIGN.md](DESIGN.md).
+
+## Install, preview, rebuild
+
+```bash
+npm ci            # install the locked dependencies
+npm run dev       # preview with hot reload at the address Vite prints
+npm run build     # publisher's source check, then the static export in dist/
+npx vite preview  # serve the built dist/ locally
+```
+
+`dist/` uses relative asset URLs (`base: './'`), so it works from any static host or sub-path.
+
+## Checks run (stage 2)
+
+| Command or check | Result |
+| --- | --- |
+| `npm run build` | Pass: `source check: src/game is clean (21 files)`, Vite built `dist/` |
+| `npx tsc --noEmit -p .` | Pass, no output |
+| Headless day simulation (`test/scratch/sim.mjs`, not committed): the real game code bundled with esbuild and driven with a mocked kit at 20 steps a second, without rendering | See the next three rows |
+| Untouched day | Ended at 399.1 s with `won: true`; time counter reached 7:30 pm; wildflowers bloomed after the rain |
+| Sitting in the chair all day | Walked to the chair, sat (hint "Watch the valley"), ended at 309.1 s, `won: true` |
+| Scripted play: paint, walk out, gather, feed | 2 trees painted; 5 acorns lying after 40 s; 13 gathered; squirrel fed 4 times and planted 4 trees; aims "Gather six acorns" and "Squirrel plants two trees" met with their messages; result lines all within 24 characters |
+| Browser checks and the design probe (`taste.mjs`) | **Not run.** Playwright installed, but headless Chromium core-dumped at launch inside this machine's sandbox, so no screenshots, console check or rendered layout check at 320/390/1440 were made for this stage |
+
+The simulation stubs the environment map (it needs a real GPU) and the audio and 2D canvas calls,
+so it validates rules, timing and counts, not looks or sound. `index.html` now has a title,
+description, `og:title`, `og:image` and favicon (inline SVG data, so no image files are added). The
+publisher rebuilds from `src/game` with its own platform files and its own `index.html`.
+
+---
+
+# About the template
 
 A Vite + Three.js starting point for the browser games that launch on Tokies.
 A game built on it runs in a sandboxed frame with no network, generates everything

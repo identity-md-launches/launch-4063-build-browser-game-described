@@ -17,12 +17,18 @@ export interface OverlayState {
   growing: number | null;
   /** 0 clear to 1 dark. */
   dim: number;
+  /** The day's small aims, or null to leave them off. glow is 1 just after one is met, fading to 0. */
+  aims: Aim[] | null;
 }
+
+export interface Aim { text: string; count: string; done: boolean; glow: number }
 
 const FACE = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 const INK = '#fbf3e2';
 const BACK = 'rgba(30, 21, 14, 0.74)';
 const RING = Math.PI * 2;
+const GOLD = '#e0913f';
+const ROW = 22;
 
 function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath();
@@ -92,6 +98,59 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state:
     ctx.fillText(fit(ctx, state.brush.name, cardWide - 66), x + 54, cy - 9);
     ctx.font = `400 13px ${FACE}`;
     ctx.fillText(fit(ctx, state.brush.paint, cardWide - 66), x + 54, cy + 10);
+  }
+
+  // The day's aims: under the brush card, or beside it on a phone on its side.
+  if (state.aims) {
+    const listWide = Math.min(236, roomWide);
+    const listTall = 30 + state.aims.length * ROW + 6;
+    const beside = shape !== 'wide' && roomWide > 520;
+    const below = shape === 'wide' || !beside;
+    const x = beside ? free.right - margin - listWide : shape === 'wide' ? free.right - margin - listWide : free.left + margin;
+    const y = below ? (state.brush ? cardBottom + 8 : free.top + (shape === 'wide' ? margin : 8)) : free.top + 8;
+    if (y + listTall + (below && shape !== 'wide' ? 60 : 0) <= free.bottom && listWide > 150) {
+      if (below && shape !== 'wide') cardBottom = y + listTall;
+      ctx.fillStyle = BACK;
+      pill(ctx, x, y, listWide, listTall, 14);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = INK;
+      ctx.font = `600 15px ${FACE}`;
+      ctx.fillText('Aims for today', x + 14, y + 17);
+      state.aims.forEach((aim, i) => {
+        const ry = y + 30 + i * ROW + ROW / 2;
+        if (aim.glow > 0) {
+          ctx.fillStyle = `rgba(224, 145, 63, ${(aim.glow * 0.45).toFixed(3)})`;
+          pill(ctx, x + 6, ry - ROW / 2 + 1, listWide - 12, ROW - 2, 9);
+        }
+        const cx = x + 22;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = aim.done ? GOLD : 'rgba(251, 243, 226, 0.55)';
+        ctx.fillStyle = GOLD;
+        ctx.beginPath();
+        ctx.arc(cx, ry, 7, 0, RING);
+        if (aim.done) ctx.fill(); else ctx.stroke();
+        if (aim.done) {
+          ctx.strokeStyle = '#2a1d13';
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 3.5, ry + 0.2);
+          ctx.lineTo(cx - 1, ry + 2.8);
+          ctx.lineTo(cx + 3.6, ry - 2.6);
+          ctx.stroke();
+        }
+        ctx.font = `600 13px ${FACE}`;
+        const countWide = ctx.measureText(aim.count).width;
+        ctx.textAlign = 'right';
+        // Ink, not gold: the count must stay readable over a bright sky; the filled check says it is done.
+        ctx.fillStyle = INK;
+        ctx.fillText(aim.done ? 'Done' : aim.count, x + listWide - 14, ry + 0.5);
+        ctx.textAlign = 'left';
+        ctx.font = `400 13px ${FACE}`;
+        ctx.fillStyle = INK;
+        ctx.fillText(fit(ctx, aim.text, listWide - 54 - countWide), x + 36, ry + 0.5);
+      });
+    }
   }
 
   if (state.growing !== null) {

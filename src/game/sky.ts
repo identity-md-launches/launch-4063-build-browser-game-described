@@ -18,11 +18,17 @@ const HOURS: Hour[] = [
 
 export interface Light { zenith: THREE.Color; horizon: THREE.Color; sun: THREE.Color; bright: number; ambient: number; lamp: number }
 
+/** 0 to 1 each: how grey the rain makes the day, and how thick the morning mist is. */
+export interface Weather { gloom: number; mist: number }
+
+const GREY_TOP = new THREE.Color(0x7c8894);
+const GREY_LOW = new THREE.Color(0xc4cacd);
+
 export interface Sky {
   readonly light: Light;
   readonly sunDirection: THREE.Vector3;
   /** Set the time of day, 0 morning to 1 sunset, and keep the sky and shadows round the viewer. */
-  set(day: number, clock: number, viewer: THREE.Vector3): void;
+  set(day: number, clock: number, viewer: THREE.Vector3, weather?: Weather): void;
 }
 
 export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
@@ -84,7 +90,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
   const centre = new THREE.Vector3();
   return {
     light, sunDirection: direction,
-    set(day, clock, viewer) {
+    set(day, clock, viewer, weather = { gloom: 0, mist: 0 }) {
       let i = 0;
       while (i < HOURS.length - 2 && day > HOURS[i + 1].t) i += 1;
       const a = HOURS[i];
@@ -96,11 +102,19 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
       light.bright = a.bright + (b.bright - a.bright) * f;
       light.ambient = a.ambient + (b.ambient - a.ambient) * f;
       light.lamp = a.lamp + (b.lamp - a.lamp) * f;
+      // A shower greys the sky and takes the shadows' edge off; the lamps come up a little.
+      const g = weather.gloom;
+      light.zenith.lerp(GREY_TOP, g * 0.75);
+      light.horizon.lerp(GREY_LOW, g * 0.6);
+      light.sun.lerp(GREY_LOW, g * 0.5);
+      light.bright *= 1 - g * 0.6;
+      light.ambient *= 1 - g * 0.15;
+      light.lamp = Math.min(1, light.lamp + g * 0.35);
       // Up behind the cabin in the morning, over the roof at noon, down beyond the valley at night.
       const angle = ((38 + day * 136.5) * Math.PI) / 180;
       direction.set(0.5 - day * 0.34, Math.sin(angle), Math.cos(angle)).normalize();
       uniforms.uZenith.value.copy(light.zenith);
-      uniforms.uMiddle.value.copy(a.middle).lerp(b.middle, f);
+      uniforms.uMiddle.value.copy(a.middle).lerp(b.middle, f).lerp(GREY_LOW, weather.gloom * 0.7);
       uniforms.uHorizon.value.copy(light.horizon);
       uniforms.uSun.value.copy(light.sun);
       uniforms.uDirection.value.copy(direction);
@@ -108,6 +122,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
       uniforms.uLate.value = Math.max(0, (day - 0.68) / 0.32);
       dome.position.copy(viewer);
       fog.color.copy(light.horizon).lerp(uniforms.uMiddle.value, 0.45);
+      fog.density = 0.00165 * (1 + weather.gloom * 3.5 + weather.mist * 4);
       sun.color.copy(light.sun);
       sun.intensity = light.bright;
       ambient.color.copy(light.zenith).lerp(light.horizon, 0.5);

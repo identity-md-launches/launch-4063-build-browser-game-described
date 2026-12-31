@@ -224,12 +224,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   scene.add(fill, glass);
   const bowlAt = new THREE.Vector3(1.72, 0.86, -1.64);
   put('clay', new THREE.LatheGeometry([[0.0001, 0], [0.07, 0.004], [0.115, 0.05], [0.125, 0.075], [0.112, 0.072], [0.06, 0.022], [0.0001, 0.02]].map(([x, y]) => new THREE.Vector2(x, y)), 24), bowlAt.x, 0.8, bowlAt.z);
-  for (let i = 0; i < 13; i += 1) {
-    const a = i * 2.4;
-    const r = 0.022 * Math.sqrt(i);
-    put('ochre', new THREE.SphereGeometry(0.021, 10, 8).scale(1, 1.3, 1), bowlAt.x + Math.cos(a) * r, 0.845 + (0.03 - r * 0.25), bowlAt.z + Math.sin(a) * r, a, 0, 0.8);
-    put('dark', new THREE.SphereGeometry(0.0225, 10, 5, 0, Math.PI * 2, 0, 1.4), bowlAt.x + Math.cos(a) * r, 0.853 + (0.03 - r * 0.25), bowlAt.z + Math.sin(a) * r, a * 0.4, 0, 0.5);
-  }
+  // The acorns in it are the player's own count, so they are set out by the day (acorns.ts).
 
   // ---- easels ----------------------------------------------------------------
   const easel = (x: number, z: number, yaw: number, ledge: number, high: number): void => {

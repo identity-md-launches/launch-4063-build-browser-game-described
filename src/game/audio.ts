@@ -3,7 +3,7 @@
 // sounds of brushes, water, footsteps and a squirrel with an acorn.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'dip' | 'pick' | 'rinse' | 'shake' | 'set' | 'big' | 'chirp' | 'crunch' | 'nut' | 'step' | 'grass' | 'creak' | 'voice' | 'hang';
+export type SoundName = 'dip' | 'pick' | 'rinse' | 'shake' | 'set' | 'big' | 'chirp' | 'crunch' | 'nut' | 'step' | 'grass' | 'creak' | 'voice' | 'hang' | 'gather' | 'plant' | 'aim' | 'drop';
 
 export interface SoundState {
   /** 0 morning to 1 sunset. */
@@ -14,6 +14,8 @@ export interface SoundState {
   fire: number;
   /** 0 to 1: how hard the brush is moving on the canvas. */
   brush: number;
+  /** 0 to 1: how hard it is raining. */
+  rain?: number;
 }
 
 export interface Sound { update(dt: number, state: SoundState): void; play(name: SoundName, colour?: number): void }
@@ -58,6 +60,9 @@ export function createSound(kit: Kit): Sound {
   const wind = bed('lowpass', 420, 0.4);
   const leaves = bed('bandpass', 2400, 0.5);
   const fire = bed('lowpass', 240, 0.6);
+  // Rain: a hiss out in the open, a soft patter on the roof from inside.
+  const hiss = bed('bandpass', 3200, 0.35);
+  const roof = bed('lowpass', 900, 0.5);
   const bristle = bed('bandpass', 3100, 0.8);
 
   const tone = (frequency: number, at: number, length: number, volume: number, type: OscillatorType = 'triangle', wet = 0.6, bend = 1): void => {
@@ -119,6 +124,9 @@ export function createSound(kit: Kit): Sound {
       wind.gain.gain.setTargetAtTime((0.02 + state.outside * 0.07) * gust, now, 0.4);
       leaves.gain.gain.setTargetAtTime((0.002 + state.outside * 0.012) * gust, now, 0.5);
       fire.gain.gain.setTargetAtTime(0.012 + state.fire * 0.075, now, 0.3);
+      const rain = state.rain ?? 0;
+      hiss.gain.gain.setTargetAtTime(rain * (0.012 + state.outside * 0.05), now, 0.6);
+      roof.gain.gain.setTargetAtTime(rain * 0.05 * (1 - state.outside * 0.7), now, 0.6);
       bristle.gain.gain.setTargetAtTime(state.brush * (0.03 + 0.02 * Math.sin(clock * 21)), now, 0.04);
       crackleIn -= dt;
       if (crackleIn <= 0) {
@@ -175,6 +183,10 @@ export function createSound(kit: Kit): Sound {
       else if (name === 'grass') puff(now, 0.15, 1500 + Math.random() * 700, 0.7, 0.028);
       else if (name === 'creak') { tone(150, now, 0.5, 0.02, 'sawtooth', 0.4, 1.3); tone(96, now, 0.3, 0.06, 'sine', 0.3); }
       else if (name === 'voice') [0, 1, 2].forEach((i) => tone(note(-9 + [0, 2, -1][(i + colour) % 3]), now + i * 0.17, 0.2, 0.028, 'sine', 0.5, 0.94));
+      else if (name === 'gather') { puff(now, 0.12, 1800, 0.8, 0.05); [0, 4, 7].forEach((n, i) => pluck(SCALE[(colour + n) % SCALE.length] + 12, now + i * 0.06, 0.04)); }
+      else if (name === 'drop') { tone(700, now, 0.04, 0.025, 'triangle', 0.3); tone(520, now + 0.14, 0.04, 0.018, 'triangle', 0.3); }
+      else if (name === 'plant') { puff(now, 0.35, 260, 0.8, 0.08, 'lowpass', 0.5); [0, 5, 9, 12, 17].forEach((n, i) => pluck(n, now + 0.15 + i * 0.1, 0.05)); }
+      else if (name === 'aim') { [12, 16, 19, 24].forEach((n, i) => pluck(n, now + i * 0.11, 0.06)); tone(note(24), now + 0.44, 1.4, 0.02, 'sine', 0.5); }
       else { puff(now, 0.1, 500, 1, 0.2, 'lowpass'); [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => pluck(n, now + 0.25 + i * 0.16, 0.06)); }
     },
   };

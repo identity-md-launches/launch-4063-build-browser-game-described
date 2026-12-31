@@ -5,6 +5,12 @@
 // out among the trees, or sit in the rocking chair and let the day go by. At
 // sunset the painting is hung on the wall. Nothing can go wrong.
 //
+// The day feeds itself: painted trees drop acorns in the valley; the player
+// walks out and gathers them into the bowl; the squirrel eats one and plants
+// a new tree, which drops acorns of its own. Painted clouds bring the
+// afternoon shower, the rain shakes acorns loose and wakes wildflowers, and a
+// rainbow follows. Four small aims for the day are shown, and none is needed.
+//
 // This file is the day itself: where the player is, what the hands do, the
 // clock and the ending. The cabin is in studio.ts, the empty valley in
 // terrain.ts, what gets painted in valley.ts and painting.ts, and the match
@@ -16,14 +22,15 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
+import { buildAcorns } from './acorns';
 import { bobsPainting, daysPainted, keepPainting, pastPaintings, titlePainting } from './archive';
 import { createSound } from './audio';
 import { buildBob } from './bob';
 import { BRUSHES, buildBrushes } from './brushes';
-import { LAKE, heightAt, lakeAt, type Dab, type Kind } from './lay';
+import { LAKE, heightAt, lakeAt, placeOf, smooth, type Dab, type Kind } from './lay';
 import { count, line, type Cue } from './lines';
 import { Motes } from './motes';
-import { clearOverlay, drawOverlay } from './overlay';
+import { clearOverlay, drawOverlay, type Aim } from './overlay';
 import { PAINT_H, PAINT_W, drawPainting, growingDab, makeWash } from './painting';
 import { BARE, PIGMENTS, lerpColour, mix, nameOf, type Colour } from './palette';
 import { buildSky } from './sky';
@@ -32,10 +39,26 @@ import { BOB, CANVAS, CHAIR, buildStudio } from './studio';
 import { buildTerrain } from './terrain';
 import { makeRng, reflections } from './textures';
 import { ROOM, buildValley } from './valley';
+import { SHOWER, buildWeather } from './weather';
 
-const DAY_SECONDS = 300;
-/** How much faster the day goes from the rocking chair. */
-const SIT_SPEED = 12;
+/** A day played at a walk lasts this long. */
+const DAY_SECONDS = 390;
+/** How much faster the day goes from the rocking chair... */
+const SIT_SPEED = 1.8;
+/** ...though no day is ever over in less than this. */
+const SHORTEST_DAY = 300;
+/** Acorns in the bowl at first light. */
+const FIRST_ACORNS = 3;
+const SAPLINGS: Colour[] = [{ r: 0.22, g: 0.42, b: 0.2 }, { r: 0.16, g: 0.36, b: 0.3 }, { r: 0.62, g: 0.4, b: 0.14 }, { r: 0.3, g: 0.5, b: 0.18 }];
+const WILDFLOWERS: Colour[] = [{ r: 0.95, g: 0.55, b: 0.7 }, { r: 0.98, g: 0.85, b: 0.3 }, { r: 0.96, g: 0.95, b: 0.9 }, { r: 0.62, g: 0.45, b: 0.85 }, { r: 0.95, g: 0.45, b: 0.3 }];
+const IN_ORDER = new Set<Cue>(['planted', 'drop', 'gather', 'squirrel']);
+/** The aims for the day: what each asks, and how many of it. */
+const AIMS = [
+  { text: 'Paint a tree, cloud, peak and cabin', goal: 4 },
+  { text: 'Mix three colours', goal: 3 },
+  { text: 'Gather six acorns', goal: 6 },
+  { text: 'Squirrel plants two trees', goal: 2 },
+];
 const EYES = 1.62;
 const START = { x: -0.42, z: 0.2, yaw: 0.02, pitch: -0.15 };
 const DABS_PER_DIP = 9;
@@ -66,6 +89,8 @@ function setup(kit: Kit): Game {
   scene.add(bob.group);
   const squirrel = buildSquirrel(kit, scene);
   const sound = createSound(kit);
+  const field = buildAcorns(kit, scene, motes, studio.bowl);
+  const weather = buildWeather(kit, scene);
 
   // ---- canvases --------------------------------------------------------------
   const wash = makeWash(kit);
@@ -104,11 +129,7 @@ function setup(kit: Kit): Game {
   const heldRoot = new THREE.Group();
   for (const brush of held) heldRoot.add(brush.group);
   scene.add(heldRoot);
-  const acorn = new THREE.Group();
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.016, 14, 10).scale(1, 1.3, 1), new THREE.MeshStandardMaterial({ color: 0xb98443, roughness: 0.45, bumpMap: studio.puddle.map, bumpScale: 0.2 }));
-  const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0175, 14, 6, 0, Math.PI * 2, 0, 1.4), new THREE.MeshStandardMaterial({ color: 0x5f4026, roughness: 0.95, bumpMap: studio.puddle.map, bumpScale: 1 }));
-  cup.position.y = 0.005;
-  acorn.add(shell, cup);
+  const acorn = field.model();
   scene.add(acorn);
 
   // ---- the day ---------------------------------------------------------------
@@ -177,6 +198,13 @@ function setup(kit: Kit): Game {
   let rinsing = 0;
   let endMix = 0;
   let lastMood = 'away';
+  let acorns = FIRST_ACORNS;
+  let gathered = 0;
+  let planted = 0;
+  let plantIn = -1;
+  let bloomed = 0;
+  let aimsMet = AIMS.map(() => false);
+  let aimGlow = AIMS.map(() => 0);
   let murk: Colour = { r: 0.75, g: 0.86, b: 0.89 };
 
   const colourOf = (brush: HandBrush): Colour => mix(brush.parts);
@@ -186,7 +214,8 @@ function setup(kit: Kit): Game {
 
   const speak = (cue: Cue, urgent = false): void => {
     if (!urgent && talkFor > 0.6) return;
-    const text = line(cue, Math.floor(rand() * count(cue)));
+    // Lines that tell a small story in order start at their first; the rest start anywhere.
+    const text = line(cue, IN_ORDER.has(cue) ? 0 : Math.floor(rand() * count(cue)));
     const seconds = 2.4 + text.length * 0.055;
     kit.hud.say(`Bob: ${text}`, seconds);
     talkFor = seconds - 0.8;
@@ -302,21 +331,89 @@ function setup(kit: Kit): Game {
     sound.play('creak');
   };
 
+  /** A small burst of light where something just happened. */
+  const sparkle = (at: THREE.Vector3, spread: number, n: number, c: Colour, rise = 0.4): void => {
+    for (let i = 0; i < n; i += 1) motes.add({ x: at.x + (rand() - 0.5) * spread, y: at.y + rand() * spread, z: at.z + (rand() - 0.5) * spread, vx: (rand() - 0.5) * rise, vy: rand() * rise + rise * 0.5, vz: (rand() - 0.5) * rise, life: 1 + rand() * 0.8, size: Math.max(0.012, spread * 0.12), r: c.r, g: c.g, b: c.b, alpha: 0.85, wander: spread * 0.3 });
+  };
+  const placed = new THREE.Vector3();
+  /** A spot of open ground in the valley, as a dab of this kind, or null. */
+  const openGround = (kind: Kind, colour: Colour, size: number): Dab | null => {
+    for (let tries = 0; tries < 12; tries += 1) {
+      const dab: Dab = { kind, u: 0.1 + rand() * 0.8, v: 0.03 + rand() * 0.2, size, colour, seed: Math.floor(rand() * 900) + 1 };
+      const place = placeOf(dab);
+      if (!place.afloat && place.d < 75) return dab;
+    }
+    return null;
+  };
+  /** The squirrel buries its acorn, and up comes a tree nobody painted. */
+  const plantTree = (): void => {
+    const dab = openGround('tree', SAPLINGS[Math.floor(rand() * SAPLINGS.length)], 0.2 + rand() * 0.45);
+    if (!dab) return;
+    const place = valley.add(dab);
+    planted += 1;
+    score += 40;
+    sparkle(placed.set(place.x, place.y + 0.4, place.z), place.tall * 0.5, 40, { r: 1.6, g: 2, b: 0.9 }, 1.2);
+    sound.play('plant');
+    speak('planted', planted === 1);
+  };
+  /** After the shower: wildflowers, more of them for every cloud painted. */
+  const bloom = (): void => {
+    const n = Math.min(7, 2 + countOf('cloud'));
+    for (let i = 0; i < n; i += 1) {
+      const dab = openGround('flowers', WILDFLOWERS[Math.floor(rand() * WILDFLOWERS.length)], 0.3 + rand() * 0.5);
+      if (!dab) continue;
+      const place = valley.add(dab);
+      sparkle(placed.set(place.x, place.y + 0.2, place.z), place.wide * 0.5, 14, { r: 2, g: 1.6, b: 1.8 }, 0.6);
+    }
+    bloomed = n;
+    sound.play('plant');
+    speak(countOf('cloud') > 0 ? 'bloom' : 'sprout', true);
+  };
+
+  /** How far along each aim is now. */
+  const aimCounts = (): number[] => [
+    (['tree', 'cloud', 'mountain', 'cabin'] as Kind[]).filter((k) => kindsSeen.has(k)).length,
+    mixes.size,
+    gathered,
+    planted,
+  ];
+  const aimsDone = (): number => aimsMet.filter((m) => m).length;
+  const checkAims = (): void => {
+    const counts = aimCounts();
+    AIMS.forEach((aim, i) => {
+      if (aimsMet[i] || counts[i] < aim.goal) return;
+      aimsMet[i] = true;
+      aimGlow[i] = 1;
+      score += 100;
+      sound.play('aim');
+      const text = `Aim met: ${aim.text}. Bob: ${line('aim')}`;
+      kit.hud.say(text, 4.5);
+      talkFor = 4;
+      sparkle(placed.copy(camera.position).addScaledVector(forward, 1.1), 0.7, 30, { r: 2.4, g: 1.6, b: 0.5 }, 0.5);
+    });
+  };
+
   const act = (target: Target): void => {
     if (target.kind === 'pigment') dip(target.index);
     else if (target.kind === 'brush') pick(target.index);
     else if (target.kind === 'water') rinse();
-    else if (target.kind === 'bowl') { carrying = !carrying; sound.play('nut'); }
+    else if (target.kind === 'bowl') {
+      if (acorns > 0) { carrying = !carrying; sound.play('nut'); reach(studio.bowl, 0.3); } else speak('empty', true);
+    }
     else if (target.kind === 'chair') sit();
     else if (target.kind === 'bob') speak('hello', true);
     else if (squirrel.mood === 'waiting') {
       sound.play('chirp');
-      if (!carrying) return;
+      if (acorns <= 0) { speak('empty', true); return; }
       carrying = false;
+      acorns -= 1;
       fed += 1;
       score += 30;
       squirrel.feed();
+      // Off it goes with what it does not eat, to bury it out in the meadow.
+      plantIn = 8;
       sound.play('crunch');
+      sparkle(squirrel.at, 0.12, 14, { r: 1.8, g: 1.3, b: 0.6 });
       speak('fed', true);
     }
   };
@@ -328,10 +425,10 @@ function setup(kit: Kit): Game {
     }
     if (target.kind === 'brush') return `${BRUSHES[target.index].name}: ${BRUSHES[target.index].paints}`;
     if (target.kind === 'water') return brushes[current].load > 0 ? 'Wash the brush' : 'Swish a clean brush';
-    if (target.kind === 'bowl') return carrying ? 'Put the acorn back' : 'Take an acorn';
+    if (target.kind === 'bowl') return carrying ? 'Put the acorn back' : acorns > 0 ? `Take an acorn (${acorns} in the bowl)` : 'Empty: trees outside drop acorns';
     if (target.kind === 'chair') return 'Sit and watch the day go by';
     if (target.kind === 'bob') return 'Chat with Bob';
-    return carrying ? 'Give the acorn' : 'Say hello. It would like an acorn';
+    return acorns > 0 ? 'Give it an acorn to plant' : 'Say hello. It would like an acorn';
   };
 
   /** Where the crosshair meets the canvas on the easel, or null. */
@@ -406,6 +503,17 @@ function setup(kit: Kit): Game {
     bobbing += moved * 4.4;
     if (stride > (outside ? 1.15 : 0.82)) { stride = 0; sound.play(outside && player.z < -5.86 ? 'grass' : 'step'); }
     if (player.z < -12) once('outside');
+    if (outside) {
+      for (const at of field.gather(player.x, player.z)) {
+        acorns += 1;
+        gathered += 1;
+        score += 10;
+        sound.play('gather', gathered);
+        sparkle(at.setY(at.y + 0.2), 0.4, 22, { r: 2.4, g: 1.7, b: 0.6 }, 0.9);
+        if (gathered === 1) speak('gather', true);
+        else if (talkFor <= 0.6) { kit.hud.say(`Acorn gathered. ${acorns} for the squirrel`, 2.2); talkFor = 1.6; }
+      }
+    }
   };
 
   /** One gentle suggestion at a time. Nothing depends on following it. */
@@ -417,12 +525,17 @@ function setup(kit: Kit): Game {
     if (dips === 0 && dabs.length === 0) return 'Dip your brush in a colour';
     if (trees === 0) return current === 0 ? 'Dab a tree on your canvas' : 'Fan brush: dab a tree';
     if (trees < 3) return `Give that tree a friend: ${trees} of 3`;
+    if (squirrel.mood === 'waiting' && fed === 0) return acorns > 0 ? 'Give the squirrel an acorn' : 'Gather an acorn for the squirrel';
     if (countOf('cloud') === 0) return 'Round brush: float a cloud';
-    if (squirrel.mood === 'waiting' && fed === 0) return 'Take the squirrel an acorn';
+    if (gathered === 0 && field.lying > 0) return 'Out the door: gather a fallen acorn';
+    if (weather.rain > 0.15) return 'Listen to the rain on the roof';
     if (countOf('mountain') === 0) return 'Palette knife: raise a mountain';
     if (mixes.size === 0) return 'Mix two colours on one brush';
     if (countOf('cabin') === 0) return 'Liner brush: build a cabin';
     if (washed === 0) return 'Wash your brush in the jar';
+    if (weather.bow > 0.4) return 'Look out: a rainbow';
+    const next = AIMS.findIndex((_, i) => !aimsMet[i]);
+    if (next >= 0 && day < 0.9) return `Aim: ${AIMS[next].text.toLowerCase()}`;
     return day > 0.86 ? 'Enjoy the last of the light' : 'Paint whatever makes you smile';
   };
 
@@ -469,7 +582,8 @@ function setup(kit: Kit): Game {
   /** Everything that moves whether or not a day is being played. */
   const animate = (dt: number): void => {
     clock += dt;
-    sky.set(day, clock, camera.position);
+    weather.update(dt, day, countOf('cloud'), camera.position);
+    sky.set(day, clock, camera.position, { gloom: weather.rain * 0.9, mist: 1 - smooth(0.03, 0.13, day) });
     terrain.update(clock, sky.light);
     valley.update(dt, clock, day, sky.light);
     studio.update(clock, day, sky.light.lamp, sitting ? 1 : 0.1);
@@ -510,15 +624,15 @@ function setup(kit: Kit): Game {
       won: true,
       title: total > 0 ? 'Your painting is on the wall' : 'A quiet day by the window',
       reason: total === 0
-        ? 'You kept Bob company, and the valley kept its morning mist. It will be here tomorrow.'
-        : `The sun is down, the fire is warm, and ${total === 1 ? 'the thing you painted is' : total === 2 ? 'both things you painted are' : `all ${total} things you painted are`} still out there in the valley.`,
+        ? 'You kept Bob company and watched the rain go by. The valley will be here tomorrow.'
+        : `The sun is down, the fire is warm, and ${total === 1 ? 'the thing you painted is' : total === 2 ? 'both things you painted are' : `all ${total} things you painted are`} still out there in the valley${planted > 0 ? ', with the squirrel\'s trees' : ''}.`,
       results: [
         { label: 'Happy little trees', value: String(countOf('tree')) },
-        { label: 'Clouds and mountains', value: `${countOf('cloud')} and ${countOf('mountain')}` },
-        { label: 'Cabins and flowers', value: `${countOf('cabin')} and ${countOf('flowers')}` },
+        { label: 'Clouds, peaks, cabins', value: `${countOf('cloud')}, ${countOf('mountain')}, ${countOf('cabin')}` },
         { label: 'Colours mixed', value: String(mixes.size) },
-        { label: 'Brushes washed', value: String(washed) },
-        { label: 'Squirrel snacks', value: String(fed) },
+        { label: 'Acorns gathered', value: String(gathered) },
+        { label: 'Trees the squirrel grew', value: `${planted} from ${fed} acorn${fed === 1 ? '' : 's'}` },
+        { label: 'Aims for the day', value: `${aimsDone()} of ${AIMS.length}` },
       ],
     });
   };
@@ -619,6 +733,9 @@ function setup(kit: Kit): Game {
       time = 0; day = 0; sitting = false; carrying = false; ending = -1; over = false;
       score = 0; progress = 0; fed = 0; washed = 0; dips = 0; walked = 0;
       grow = -1; touch = 0; reachFor = 0; shaking = 0; rinsing = 0; endMix = 0; bobShown = -1;
+      acorns = FIRST_ACORNS; gathered = 0; planted = 0; plantIn = -1; bloomed = 0;
+      aimsMet = AIMS.map(() => false); aimGlow = AIMS.map(() => 0);
+      field.clear();
       player.set(START.x, 0, START.z);
       velocity.set(0, 0, 0);
       cloudWater({ r: 0.75, g: 0.86, b: 0.89 });
@@ -638,7 +755,7 @@ function setup(kit: Kit): Game {
     },
     update(dt: number, input: InputState) {
       time += dt;
-      if (ending < 0) day = Math.min(1, day + (dt / DAY_SECONDS) * (sitting ? SIT_SPEED : 1));
+      if (ending < 0) day = Math.min(1, day + (dt / DAY_SECONDS) * (sitting ? SIT_SPEED : 1), time / SHORTEST_DAY);
       progress = Math.max(progress, day * 0.96);
 
       let prompt: { key: string; text: string } | null = null;
@@ -714,9 +831,22 @@ function setup(kit: Kit): Game {
       animate(dt);
 
       const mood = squirrel.update(dt, clock, day);
-      if (mood === 'waiting' && lastMood !== 'waiting' && ending < 0) { sound.play('chirp'); if (!sitting) speak('squirrel'); }
+      if (mood === 'waiting' && lastMood !== 'waiting' && ending < 0) { sound.play('chirp'); if (!sitting) speak(acorns > 0 ? 'squirrel' : 'empty'); }
       lastMood = mood;
       if (ending < 0) {
+        // The valley's own round: acorns falling, the squirrel's planting, the shower and what follows it.
+        const fell = field.update(dt, clock, valley.trees(), 1 + weather.rain * 4);
+        if (fell) {
+          sparkle(fell.setY(fell.y + 0.3), 0.5, 8, { r: 2.2, g: 1.6, b: 0.6 }, 0.5);
+          if (!said.has('drop')) speak('drop', true);
+          if (camera.position.z < -5) sound.play('drop');
+        }
+        if (plantIn > 0) { plantIn -= dt; if (plantIn <= 0) plantTree(); }
+        if (weather.rain > 0.12 && !said.has('rain') && !said.has('sprinkle')) speak(countOf('cloud') > 0 ? 'rain' : 'sprinkle', true);
+        if (bloomed === 0 && day >= SHOWER.to) bloom();
+        if (weather.bow > 0.5) once('rainbow');
+        if (day > 0.02 && day < 0.08) once('mist');
+        checkAims();
         if (valley.deer > 0) once('deer');
         if (day > 0.5) once('noon');
         if (day > 0.84) once('late');
@@ -724,15 +854,21 @@ function setup(kit: Kit): Game {
         if (quietIn <= 0) speak('quiet');
       }
 
-      sound.update(dt, { day, outside: outsideness(), fire: nearFire(), brush: grow >= 0 ? 1 : 0 });
+      sound.update(dt, { day, outside: outsideness(), fire: nearFire(), brush: grow >= 0 ? 1 : 0, rain: weather.rain });
+      field.bowl(acorns - (carrying ? 1 : 0));
       const hud = kit.hud;
       hud.objective(objective());
       hud.counter('time', 'Time', clockText());
-      hud.counter('painted', 'Painted', String(dabs.length));
+      hud.counter('acorns', 'Acorns', String(acorns));
+      hud.counter('aims', 'Aims', `${aimsDone()} of ${AIMS.length}`);
+      const counts = aimCounts();
+      aimGlow = aimGlow.map((g) => Math.max(0, g - dt / 3));
+      const aims: Aim[] = AIMS.map((aim, i) => ({ text: aim.text, count: `${Math.min(aim.goal, counts[i])}/${aim.goal}`, done: aimsMet[i], glow: aimGlow[i] }));
       const hand = brushes[current];
       drawOverlay(hud.canvas, hud.layout(), {
         prompt, low: sitting, growing: grow >= 0 ? growSize : null,
         brush: sitting || ending >= 0 ? null : { name: BRUSHES[current].name, colour: hand.load > 0 ? paintOf(hand) : CLEAN, paint: hand.load > 0 ? nameOf(colourOf(hand)) : 'Clean, no paint', load: hand.load },
+        aims: ending < 0 && !sitting ? aims : null,
         dim: ending < 0 ? 0 : ending < 3.2 ? Math.max(0, Math.min(1, (ending - 2) / 1.1)) : Math.max(0, 1 - (ending - 3.3) / 1.1),
       });
     },
@@ -746,7 +882,7 @@ function setup(kit: Kit): Game {
       acorn.visible = false;
       animate(dt);
       squirrel.update(dt, clock, day);
-      sound.update(dt, { day, outside: 0.3, fire: nearFire(), brush: 0 });
+      sound.update(dt, { day, outside: 0.3, fire: nearFire(), brush: 0, rain: weather.rain });
       clearOverlay(kit.hud.canvas);
     },
     snapshot() {
@@ -754,7 +890,8 @@ function setup(kit: Kit): Game {
         score: Math.max(0, Math.floor(score)), progress, health: 1,
         stats: {
           painted: dabs.length, trees: countOf('tree'), clouds: countOf('cloud'), mountains: countOf('mountain'), cabins: countOf('cabin'), flowers: countOf('flowers'),
-          coloursMixed: mixes.size, brushesWashed: washed, squirrelFed: fed, acornsCarried: carrying ? 1 : 0, paintOnBrush: Math.round(brushes[current].load * 100), metresWalked: Math.round(walked), daySeconds: Math.round(time),
+          coloursMixed: mixes.size, brushesWashed: washed, squirrelFed: fed, acornsCarried: carrying ? 1 : 0,
+          acorns, acornsGathered: gathered, acornsLying: field.lying, treesPlanted: planted, wildflowers: bloomed, aimsMet: aimsDone(), rain: Math.round(weather.rain * 100), rainbow: Math.round(weather.bow * 100), paintOnBrush: Math.round(brushes[current].load * 100), metresWalked: Math.round(walked), daySeconds: Math.round(time),
         },
       };
     },
@@ -771,7 +908,8 @@ function setup(kit: Kit): Game {
   putOnEasel();
   hangGallery();
   dyeBrushes();
-  day = 0.66;
+  field.bowl(FIRST_ACORNS + 4);
+  day = 0.64;
   placeTitleCamera();
   return game;
 }
@@ -779,7 +917,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Happy Little Trees',
   tagline: 'Paint it, and it grows outside.',
-  briefing: 'Spend a day painting beside Bob Ross. Pick a brush, mix a colour and dab your canvas: each tree, cloud and cabin appears in the valley. There are no mistakes.',
+  briefing: 'Spend a day painting beside Bob Ross. Dab your canvas and each tree, cloud and cabin appears in the valley; gather the acorns your trees drop and the squirrel plants more. There are no mistakes.',
   theme: { accent: '#e0913f', ink: '#fbf3e2', surface: '#2a1d13' },
   actions: { primary: 'Paint', use: 'Use', secondary: 'Brush' },
   setup,

@@ -115,6 +115,8 @@ export interface Valley {
   /** Tree trunks and cabins near a point, for walking round. */
   blocks(x: number, z: number): Array<{ x: number; z: number; r: number }>;
   readonly deer: number;
+  /** The trees standing full grown, painted or planted: where acorns fall. */
+  trees(): Place[];
 }
 
 export function buildValley(kit: Kit, scene: THREE.Scene, motes: Motes): Valley {
@@ -343,6 +345,11 @@ export function buildValley(kit: Kit, scene: THREE.Scene, motes: Motes): Valley 
     add,
     clear() { clear(); for (const d of deer) d.here = 0; },
     get deer() { return deerHere; },
+    trees() {
+      const out: Place[] = [];
+      for (const { dab, place, age } of items) if (dab.kind === 'tree' && age >= SPROUT && !place.afloat) out.push(place);
+      return out;
+    },
     blocks(x, z) {
       const near: Array<{ x: number; z: number; r: number }> = [];
       for (const { dab, place, age } of items) {
