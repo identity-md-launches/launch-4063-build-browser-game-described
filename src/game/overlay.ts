@@ -50,15 +50,27 @@ function fit(ctx: CanvasRenderingContext2D, text: string, width: number): string
   return `${cut.trimEnd()}...`;
 }
 
+/**
+ * Wipes the canvas, all but one corner pixel too faint to see. A browser may go
+ * on showing the last picture of a canvas that has been left completely empty
+ * (headless Chromium did: the brush card stayed up over the end of the day).
+ */
+function wipe(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.01)';
+  ctx.fillRect(0, 0, 1, 1);
+}
+
 export function clearOverlay(canvas: HTMLCanvasElement): void {
-  canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  if (ctx) wipe(ctx, canvas.width, canvas.height);
 }
 
 export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state: OverlayState): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const { width: w, height: h, free, shape } = layout;
-  ctx.clearRect(0, 0, w, h);
+  wipe(ctx, w, h);
   if (state.dim > 0) {
     ctx.fillStyle = `rgba(16, 11, 8, ${state.dim.toFixed(3)})`;
     ctx.fillRect(0, 0, w, h);
@@ -102,7 +114,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state:
 
   // The day's aims: under the brush card, or beside it on a phone on its side.
   if (state.aims) {
-    const listWide = Math.min(236, roomWide);
+    const listWide = Math.min(272, roomWide);
     const listTall = 30 + state.aims.length * ROW + 6;
     const beside = shape !== 'wide' && roomWide > 520;
     const below = shape === 'wide' || !beside;
@@ -140,11 +152,12 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state:
           ctx.stroke();
         }
         ctx.font = `600 13px ${FACE}`;
-        const countWide = ctx.measureText(aim.count).width;
+        const state = aim.done ? 'Done' : aim.count;
+        const countWide = ctx.measureText(state).width;
         ctx.textAlign = 'right';
         // Ink, not gold: the count must stay readable over a bright sky; the filled check says it is done.
         ctx.fillStyle = INK;
-        ctx.fillText(aim.done ? 'Done' : aim.count, x + listWide - 14, ry + 0.5);
+        ctx.fillText(state, x + listWide - 14, ry + 0.5);
         ctx.textAlign = 'left';
         ctx.font = `400 13px ${FACE}`;
         ctx.fillStyle = INK;

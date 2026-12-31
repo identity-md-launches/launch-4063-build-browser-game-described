@@ -23,7 +23,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
 import { buildAcorns } from './acorns';
-import { bobsPainting, daysPainted, keepPainting, pastPaintings, titlePainting } from './archive';
+import { layMist } from './air';
+import { bobsPainting, daysPainted, keepPainting, oldPaintings, pastPaintings, titlePainting } from './archive';
 import { createSound } from './audio';
 import { buildBob } from './bob';
 import { BRUSHES, buildBrushes } from './brushes';
@@ -54,13 +55,17 @@ const WILDFLOWERS: Colour[] = [{ r: 0.95, g: 0.55, b: 0.7 }, { r: 0.98, g: 0.85,
 const IN_ORDER = new Set<Cue>(['planted', 'drop', 'gather', 'squirrel']);
 /** The aims for the day: what each asks, and how many of it. */
 const AIMS = [
-  { text: 'Paint a tree, cloud, peak and cabin', goal: 4 },
+  { text: 'Tree, cloud, peak and cabin', goal: 4 },
   { text: 'Mix three colours', goal: 3 },
   { text: 'Gather six acorns', goal: 6 },
   { text: 'Squirrel plants two trees', goal: 2 },
 ];
 const EYES = 1.62;
 const START = { x: -0.42, z: 0.2, yaw: 0.02, pitch: -0.15 };
+/** Where the painting is held just before it goes up on the wall. */
+const FROM_BOB = new THREE.Vector3(-0.95, 1.08, 2.35);
+/** How far a hand reaches, in metres: from the first step of the day, on any shape of screen, to every brush. */
+const REACH = 4.4;
 const DABS_PER_DIP = 9;
 const MOST_PARTS = 6;
 const CLEAN: Colour = { r: 0.86, g: 0.79, b: 0.66 };
@@ -72,6 +77,7 @@ type Target = Spot & ({ kind: 'pigment' | 'brush'; index: number } | { kind: 'wa
 interface HandBrush { parts: number[]; load: number }
 
 function setup(kit: Kit): Game {
+  layMist();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 1300);
   kit.renderer.toneMappingExposure = 0.92;
@@ -117,11 +123,9 @@ function setup(kit: Kit): Game {
   const bobDabs = bobsPainting();
   let bobShown = -1;
   const hangGallery = (): void => {
-    const paintings = pastPaintings(kit);
-    studio.gallery.forEach((g, i) => {
-      g.group.visible = i < paintings.length;
-      if (g.group.visible) past[i].draw(paintings[i]);
-    });
+    const own = pastPaintings(kit);
+    const paintings = [...own, ...oldPaintings().slice(own.length)];
+    past.forEach((wall, i) => { if (i < paintings.length) wall.draw(paintings[i]); });
   };
 
   // ---- hands -----------------------------------------------------------------
@@ -152,11 +156,11 @@ function setup(kit: Kit): Game {
   const rand = makeRng(Math.floor(performance.now()) + 11);
 
   const targets: Target[] = [
-    ...studio.pigments.map((at, index): Target => ({ kind: 'pigment', index, at, radius: 0.07, reach: 3.5 })),
-    ...studio.rack.map(({ at }, index): Target => ({ kind: 'brush', index, at, radius: 0.085, reach: 3.5 })),
-    { kind: 'water', at: studio.water.at, radius: 0.11, reach: 3.5 },
-    { kind: 'bowl', at: studio.bowl, radius: 0.13, reach: 3.5 },
-    { kind: 'squirrel', at: squirrel.at, radius: 0.26, reach: 3.2 },
+    ...studio.pigments.map((at, index): Target => ({ kind: 'pigment', index, at, radius: 0.07, reach: REACH })),
+    ...studio.rack.map(({ at }, index): Target => ({ kind: 'brush', index, at, radius: 0.085, reach: REACH })),
+    { kind: 'water', at: studio.water.at, radius: 0.11, reach: REACH },
+    { kind: 'bowl', at: studio.bowl, radius: 0.13, reach: REACH },
+    { kind: 'squirrel', at: squirrel.at, radius: 0.26, reach: REACH },
     { kind: 'chair', at: new THREE.Vector3(CHAIR.x, 0.75, CHAIR.z), radius: 0.5, reach: 2.8 },
     { kind: 'bob', at: new THREE.Vector3(BOB.x, 1.6, BOB.z), radius: 0.36, reach: 3.6 },
   ];
@@ -440,7 +444,7 @@ function setup(kit: Kit): Game {
     const d = (0.022 - local.z) / scratch.z;
     const u = (local.x + scratch.x * d) / CANVAS.wide + 0.5;
     const v = (local.y + scratch.y * d) / CANVAS.tall + 0.5;
-    return d > 3.8 || u < 0.01 || u > 0.99 || v < 0.01 || v > 0.99 ? null : { u, v, d };
+    return d > REACH || u < 0.01 || u > 0.99 || v < 0.01 || v > 0.99 ? null : { u, v, d };
   };
 
   const aimTarget = (limit: number): Target | null => {
@@ -585,14 +589,22 @@ function setup(kit: Kit): Game {
     weather.update(dt, day, countOf('cloud'), camera.position);
     sky.set(day, clock, camera.position, { gloom: weather.rain * 0.9, mist: 1 - smooth(0.03, 0.13, day) });
     terrain.update(clock, sky.light);
-    valley.update(dt, clock, day, sky.light);
-    studio.update(clock, day, sky.light.lamp, sitting ? 1 : 0.1);
+    valley.update(dt, clock, day, sky.light, weather.rain);
+    studio.update(clock, day, sky.light, sitting ? 1 : 0.1, sky.sunDirection, weather.rain);
     talkFor = Math.max(0, talkFor - dt);
     bob.update(dt, { clock, talking: talkFor > 0, waving: ending >= 0 || over, guest: camera.position });
     const shown = Math.floor(day * 15);
     if (shown !== bobShown) { bobShown = shown; his.draw(bobDabs.slice(0, shown)); }
-    // The fire: soft licks of flame, and now and then a spark.
-    if (camera.position.z > -5 && Math.random() < dt * 34) motes.add({ x: (Math.random() - 0.5) * 0.5, y: 0.2 + Math.random() * 0.08, z: 3.42 + Math.random() * 0.12, vx: (Math.random() - 0.5) * 0.12, vy: 0.55 + Math.random() * 0.5, life: 0.45 + Math.random() * 0.35, size: 0.17, grow: -0.12, r: 1.7, g: 0.42 + Math.random() * 0.4, b: 0.06, alpha: 0.6 });
+    // Sparks off the logs (the flames themselves are in air.ts).
+    if (camera.position.z > -5 && Math.random() < dt * 7) motes.add({ x: (Math.random() - 0.5) * 0.5, y: 0.3 + Math.random() * 0.2, z: 3.42 + Math.random() * 0.12, vx: (Math.random() - 0.5) * 0.2, vy: 0.5 + Math.random() * 0.6, life: 0.6 + Math.random() * 0.7, size: 0.014, r: 5, g: 1.7 + Math.random(), b: 0.3, wander: 2.2 });
+    const wild = camera.position.z < -4.4 && kit.quality !== 'low';
+    // Out in the meadow: seeds on the breeze by day, and drops that burst in the grass while it rains.
+    if (wild && day < 0.9 && weather.rain < 0.05 && Math.random() < dt * 9) motes.add({ x: camera.position.x + (Math.random() - 0.5) * 18, y: camera.position.y - 0.8 + Math.random() * 3.5, z: camera.position.z + (Math.random() - 0.5) * 18, vx: 0.35, vy: 0.03, vz: 0.1, life: 7, size: 0.03, r: 1.3, g: 1.25, b: 1.05, alpha: 0.7, wander: 0.5 });
+    if (wild && weather.rain > 0.08 && Math.random() < dt * 70 * weather.rain) {
+      const x = camera.position.x + (Math.random() - 0.5) * 12;
+      const z = camera.position.z + (Math.random() - 0.5) * 12;
+      if (z < -6.4) motes.add({ x, y: heightAt(x, z) + 0.06, z, vy: 0.9, life: 0.28, size: 0.04, grow: 0.1, r: 0.85, g: 0.95, b: 1, alpha: 0.5, fall: 6 });
+    }
     // Dust in the light by the window, and fireflies over the meadow at dusk.
     if (Math.random() < dt * 5) motes.add({ x: (Math.random() - 0.5) * 5, y: 0.5 + Math.random() * 2, z: -3.4 + Math.random() * 4, vx: 0.02, vy: -0.01, life: 7, size: 0.009, r: 1.1, g: 1, b: 0.8, alpha: (0.4 * sky.light.bright) / 3, wander: 0.05 });
     if (day > 0.84 && Math.random() < dt * 14) {
@@ -628,19 +640,21 @@ function setup(kit: Kit): Game {
         : `The sun is down, the fire is warm, and ${total === 1 ? 'the thing you painted is' : total === 2 ? 'both things you painted are' : `all ${total} things you painted are`} still out there in the valley${planted > 0 ? ', with the squirrel\'s trees' : ''}.`,
       results: [
         { label: 'Happy little trees', value: String(countOf('tree')) },
-        { label: 'Clouds, peaks, cabins', value: `${countOf('cloud')}, ${countOf('mountain')}, ${countOf('cabin')}` },
+        { label: 'Clouds and peaks', value: String(countOf('cloud') + countOf('mountain')) },
         { label: 'Colours mixed', value: String(mixes.size) },
         { label: 'Acorns gathered', value: String(gathered) },
-        { label: 'Trees the squirrel grew', value: `${planted} from ${fed} acorn${fed === 1 ? '' : 's'}` },
-        { label: 'Aims for the day', value: `${aimsDone()} of ${AIMS.length}` },
+        { label: 'Squirrel-grown trees', value: String(planted) },
+        { label: 'Aims met', value: `${aimsDone()}/${AIMS.length}` },
       ],
     });
   };
 
   const placeEndCamera = (): void => {
+    // The end screen stands over part of the view: the painting goes beside it on a wide view, above it on an upright one.
     const narrow = camera.aspect < 0.9;
-    camera.position.set(-0.3, 1.68, narrow ? -1.2 : -0.9);
-    lookAt.set(endMix * (narrow ? 0 : 1.65), 1.86 - endMix * (narrow ? 1.1 : 0.05), 3.2);
+    const aside = narrow ? 0 : camera.aspect > 1.95 ? 1.45 : 0.95;
+    camera.position.set(-0.3, 1.68, narrow ? -1.2 - endMix * 0.8 : -0.9);
+    lookAt.set(endMix * aside, 1.86 - endMix * (narrow ? 2.75 : 0.05), 3.2);
     camera.lookAt(lookAt);
   };
 
@@ -648,7 +662,7 @@ function setup(kit: Kit): Game {
   const playEnding = (dt: number): void => {
     const before = ending;
     ending += dt;
-    const { group, easel, wall, frame } = studio.canvas;
+    const { group, wall, frame } = studio.canvas;
     if (before < 3.2 && ending >= 3.2) {
       sitting = false;
       bob.group.position.set(-1.8, 0, 2.3);
@@ -660,10 +674,11 @@ function setup(kit: Kit): Game {
       // With reduced motion the painting is simply there once the light comes back.
       const t = kit.reducedMotion ? 1 : Math.min(1, Math.max(0, (ending - 3.6) / 3));
       const s = t * t * (3 - 2 * t);
-      group.position.lerpVectors(easel.position, wall.position, s);
-      group.position.x += Math.sin(s * Math.PI) * 0.5;
-      group.position.y += Math.sin(s * Math.PI) * 0.35;
-      group.quaternion.slerpQuaternions(easel.turn, wall.turn, s);
+      // Up from beside Bob, who has carried it over in the dark, and onto its nail.
+      group.position.lerpVectors(FROM_BOB, wall.position, s);
+      group.position.z -= Math.sin(s * Math.PI) * 0.35;
+      group.quaternion.copy(wall.turn);
+      group.rotateZ((1 - s) * 0.12);
       if (before < 6.4 && ending >= 6.4) sound.play('hang');
       endMix = 0;
       placeEndCamera();
@@ -711,13 +726,19 @@ function setup(kit: Kit): Game {
       composer.addPass(new ShaderPass(new THREE.ShaderMaterial({
         uniforms: { tDiffuse: { value: null } },
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; float hold(float c) { return c > 0.0 ? min(c, 6.0) : 0.0; } void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = vec4(hold(c.r), hold(c.g), hold(c.b), 1.0); }',
+        // The corners fall away a little too, as they do through a lens, which keeps the eye in the middle.
+        fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; float hold(float c) { return c > 0.0 ? min(c, 6.0) : 0.0; } void main() { vec4 c = texture2D(tDiffuse, vUv); vec2 p = vUv - 0.5; float lens = 1.0 - 0.55 * dot(p, p); gl_FragColor = vec4(vec3(hold(c.r), hold(c.g), hold(c.b)) * lens, 1.0); }',
       })));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(viewSize.x / 2, viewSize.y / 2), 0.32, 0.6, 1.15));
       composer.addPass(new OutputPass());
     }
     const key = `${viewSize.x}x${viewSize.y}`;
-    if (key !== composedAt) { composedAt = key; composer.setSize(viewSize.x, viewSize.y); }
+    if (key !== composedAt) {
+      composedAt = key;
+      // The composer multiplies by the pixel ratio itself, and viewSize is in real pixels already.
+      const ratio = renderer.getPixelRatio();
+      composer.setSize(viewSize.x / ratio, viewSize.y / ratio);
+    }
     composer.render();
   };
 
@@ -736,7 +757,8 @@ function setup(kit: Kit): Game {
       acorns = FIRST_ACORNS; gathered = 0; planted = 0; plantIn = -1; bloomed = 0;
       aimsMet = AIMS.map(() => false); aimGlow = AIMS.map(() => 0);
       field.clear();
-      player.set(START.x, 0, START.z);
+      // An upright phone sees less to each side, so its day starts a few steps further back.
+      player.set(START.x, 0, START.z + (camera.aspect < 0.8 ? 1.15 : 0));
       velocity.set(0, 0, 0);
       cloudWater({ r: 0.75, g: 0.86, b: 0.89 });
       bob.group.position.set(BOB.x, 0, BOB.z);
@@ -854,7 +876,7 @@ function setup(kit: Kit): Game {
         if (quietIn <= 0) speak('quiet');
       }
 
-      sound.update(dt, { day, outside: outsideness(), fire: nearFire(), brush: grow >= 0 ? 1 : 0, rain: weather.rain });
+      sound.update(dt, { day, outside: outsideness(), fire: nearFire(), brush: grow >= 0 ? 1 : 0, rain: weather.rain, painted: Math.min(1, dabs.length / 14) });
       field.bowl(acorns - (carrying ? 1 : 0));
       const hud = kit.hud;
       hud.objective(objective());
@@ -865,10 +887,13 @@ function setup(kit: Kit): Game {
       aimGlow = aimGlow.map((g) => Math.max(0, g - dt / 3));
       const aims: Aim[] = AIMS.map((aim, i) => ({ text: aim.text, count: `${Math.min(aim.goal, counts[i])}/${aim.goal}`, done: aimsMet[i], glow: aimGlow[i] }));
       const hand = brushes[current];
-      drawOverlay(hud.canvas, hud.layout(), {
+      const layout = hud.layout();
+      // On a phone the list of aims comes out for a moment, at first light and when one is met; the count stays up.
+      const listed = layout.shape === 'wide' || time < 11 || aimGlow.some((g) => g > 0);
+      drawOverlay(hud.canvas, layout, {
         prompt, low: sitting, growing: grow >= 0 ? growSize : null,
         brush: sitting || ending >= 0 ? null : { name: BRUSHES[current].name, colour: hand.load > 0 ? paintOf(hand) : CLEAN, paint: hand.load > 0 ? nameOf(colourOf(hand)) : 'Clean, no paint', load: hand.load },
-        aims: ending < 0 && !sitting ? aims : null,
+        aims: ending < 0 && !sitting && listed ? aims : null,
         dim: ending < 0 ? 0 : ending < 3.2 ? Math.max(0, Math.min(1, (ending - 2) / 1.1)) : Math.max(0, 1 - (ending - 3.3) / 1.1),
       });
     },
@@ -882,7 +907,7 @@ function setup(kit: Kit): Game {
       acorn.visible = false;
       animate(dt);
       squirrel.update(dt, clock, day);
-      sound.update(dt, { day, outside: 0.3, fire: nearFire(), brush: 0, rain: weather.rain });
+      sound.update(dt, { day, outside: 0.3, fire: nearFire(), brush: 0, rain: weather.rain, painted: 0.6 });
       clearOverlay(kit.hud.canvas);
     },
     snapshot() {

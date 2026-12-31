@@ -3,8 +3,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Kit } from '../platform/kit/types';
+import { buildFlames, buildShafts } from './air';
 import { buildBrushes, type BrushModel } from './brushes';
+import { floorPatches, type Patch } from './ground';
 import { PIGMENTS } from './palette';
+import type { Light } from './sky';
 import { boardTexture, clothTexture, foliageTexture, makeRng, rugTexture, shingleTexture, stoneTexture, woodTexture } from './textures';
 
 export interface Solid { x0: number; x1: number; z0: number; z1: number }
@@ -54,7 +57,7 @@ export interface Studio {
   bowl: THREE.Vector3;
   chair: THREE.Group;
   fire: THREE.Vector3;
-  update(clock: number, day: number, lamp: number, rocking: number): void;
+  update(clock: number, day: number, light: Light, rocking: number, sunDirection: THREE.Vector3, gloom: number): void;
 }
 
 export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnType<typeof buildBrushes>): Studio {
@@ -70,8 +73,10 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   const lit = (map: THREE.Texture, bump: number, roughness: number, color = 0xffffff): THREE.MeshStandardMaterial =>
     new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: bump, roughness, color, envMapIntensity: 0.5 });
   const materials = {
-    log: lit(logMap, 2, 0.78), floor: lit(floorMap, 2, 0.6), dark: lit(darkMap, 1.5, 0.62), pale: lit(paleMap, 1, 0.55), stone: lit(stoneMap, 5, 0.9), roof: lit(roofMap, 3, 0.9),
-    white: lit(cloth, 1, 0.85, 0xf0e8d8), red: lit(cloth, 1, 0.8, 0x9c4a34), green: lit(cloth, 1, 0.75, 0x3f6a5c), ochre: lit(cloth, 1, 0.75, 0xc9954a), blue: lit(cloth, 1, 0.75, 0x44688f), leaf: lit(leaf, 2, 0.8, 0x5f8f45), clay: lit(cloth, 1, 0.9, 0xb0694a), soot: lit(stoneMap, 2, 1, 0x3a332e), iron: lit(cloth, 0.5, 0.5, 0x33343a),
+    log: lit(logMap, 2, 0.86), floor: lit(floorMap, 2, 0.6), dark: lit(darkMap, 1.5, 0.8), pale: lit(paleMap, 1, 0.82), stone: lit(stoneMap, 5, 0.9), roof: lit(roofMap, 3, 0.9),
+    white: lit(cloth, 1, 0.85, 0xf0e8d8), red: lit(cloth, 1, 0.8, 0x9c4a34), green: lit(cloth, 1, 0.75, 0x3f6a5c), ochre: lit(cloth, 1, 0.75, 0xc9954a),
+    blue: lit(cloth, 1, 0.75, 0x44688f), leaf: lit(leaf, 2, 0.8, 0x5f8f45), clay: lit(cloth, 1, 0.9, 0xb0694a), door: lit(paleMap, 1.5, 0.7, 0xa8543c),
+    wool: lit(cloth, 1.5, 0.95, 0xd8c39a), soot: lit(stoneMap, 2, 1, 0x3a332e), iron: lit(cloth, 0.5, 0.5, 0x33343a),
   };
   type Stuff = keyof typeof materials;
   const piles = new Map<Stuff, THREE.BufferGeometry[]>();
@@ -131,7 +136,8 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   for (const x of [DOOR.x0 + 0.03, DOOR.x1 - 0.03]) put('pale', plank(0.1, DOOR.y1, 0.36), x, DOOR.y1 / 2, -4);
   put('pale', plank(DOOR.x1 - DOOR.x0 + 0.1, 0.12, 0.36), (DOOR.x0 + DOOR.x1) / 2, DOOR.y1 + 0.02, -4);
   // The door itself, folded back against the outside wall.
-  put('red', plank(0.95, 2.1, 0.06), DOOR.x1 + 0.42, 1.08, -4.42, 0, -0.35);
+  for (let i = 0; i < 5; i += 1) put('door', plank(0.184, 2.1, 0.06, 0.7), DOOR.x1 + 0.42 + (i - 2) * 0.19 * Math.cos(0.35), 1.08, -4.42 + (i - 2) * 0.19 * Math.sin(0.35), 0, -0.35);
+  for (const y of [0.45, 1.7]) put('dark', plank(0.9, 0.12, 0.05), DOOR.x1 + 0.4, y, -4.37, 0, -0.35);
 
   // ---- fireplace -------------------------------------------------------------
   for (const x of [-0.82, 0.82]) put('stone', plank(0.62, 1.2, 0.86), x, 0.6, 3.6);
@@ -148,13 +154,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   const bed = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 6).scale(1, 0.22, 0.5), embers);
   bed.position.set(0, 0.14, 3.55);
   scene.add(bed);
-  const flameMaterial = new THREE.MeshStandardMaterial({ color: 0x2a1004, map: leaf, emissive: 0xff7a1c, emissiveIntensity: 1.5, transparent: true, opacity: 0.6, roughness: 1 });
-  const flames = Array.from({ length: 6 }, (_, i) => {
-    const flame = new THREE.Mesh(new THREE.LatheGeometry([[0.0001, 0], [0.045, 0.015], [0.066, 0.055], [0.058, 0.11], [0.034, 0.165], [0.012, 0.205], [0.0001, 0.225]].map(([x, y]) => new THREE.Vector2(x, y)), 10), flameMaterial);
-    flame.position.set((i - 2.5) * 0.085, 0.16, 3.55 + (i % 2) * 0.07);
-    scene.add(flame);
-    return flame;
-  });
+  const flames = buildFlames(scene, 0, 0.17, 3.52);
 
   // ---- tables ----------------------------------------------------------------
   const table = (x: number, z: number, w: number): void => {
@@ -168,7 +168,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
     const stuff: Stuff = (['red', 'blue', 'ochre', 'white', 'green', 'iron'] as Stuff[])[i];
     put(stuff, new THREE.CylinderGeometry(0.05, 0.05, 0.13, 14), -0.02 + i * 0.13, 0.325, -1.8 + (i % 2) * 0.1);
   }
-  put('white', plank(0.34, 0.012, 0.26), 1.02 + 0.12, 0.807, -1.56, 0, 0.3);
+  put('wool', plank(0.34, 0.012, 0.26, 3), 1.02 + 0.12, 0.807, -1.56, 0, 0.3);
 
   // The palette, tipped towards the painter, with a dab of each pigment and the mix in the middle.
   const paletteGroup = new THREE.Group();
@@ -216,12 +216,15 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
     return { model, at: new THREE.Vector3(1.46 + (i - 2) * 0.16, 1.08, -2.02) };
   });
   const jarAt = new THREE.Vector3(1.24, 0.88, -1.66);
-  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.078, 0.18, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xdfeef0, map: cloth, transparent: true, opacity: 0.3, roughness: 0.08, side: THREE.DoubleSide }));
-  glass.position.set(jarAt.x, 0.89, jarAt.z);
-  const water = new THREE.MeshStandardMaterial({ color: 0xbfdce4, map: cloth, transparent: true, opacity: 0.86, roughness: 0.08 });
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.078, 0.18, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xe8f6f8, bumpMap: leaf, bumpScale: 0.04, transparent: true, opacity: 0.24, roughness: 0.04, metalness: 0.1, envMapIntensity: 2, side: THREE.DoubleSide, depthWrite: false }));
+  glass.position.set(jarAt.x, 0.895, jarAt.z);
+  glass.renderOrder = 2;
+  const water = new THREE.MeshStandardMaterial({ color: 0xbfdce4, bumpMap: leaf, bumpScale: 0.08, transparent: true, opacity: 0.5, roughness: 0.12, envMapIntensity: 0.7 });
   const fill = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.074, 0.12, 24), water);
   fill.position.set(jarAt.x, 0.862, jarAt.z);
-  scene.add(fill, glass);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.0035, 8, 32).rotateX(Math.PI / 2), glass.material);
+  lip.position.set(jarAt.x, 0.985, jarAt.z);
+  scene.add(fill, glass, lip);
   const bowlAt = new THREE.Vector3(1.72, 0.86, -1.64);
   put('clay', new THREE.LatheGeometry([[0.0001, 0], [0.07, 0.004], [0.115, 0.05], [0.125, 0.075], [0.112, 0.072], [0.06, 0.022], [0.0001, 0.02]].map(([x, y]) => new THREE.Vector2(x, y)), 24), bowlAt.x, 0.8, bowlAt.z);
   // The acorns in it are the player's own count, so they are set out by the day (acorns.ts).
@@ -255,7 +258,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
     const face = new THREE.Mesh(new THREE.PlaneGeometry(wide, tall), material);
     face.position.z = 0.021;
     face.receiveShadow = true;
-    const back = new THREE.Mesh(plank(wide, tall, 0.04), materials.white);
+    const back = new THREE.Mesh(plank(wide, tall, 0.04, 3), materials.white);
     back.castShadow = true;
     const frame = new THREE.Group();
     const bars = mergeGeometries([
@@ -280,7 +283,6 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
     const p = picture(0.93, 0.62, true);
     p.group.position.set(-4.79, 1.78, z);
     p.group.rotation.y = Math.PI / 2;
-    p.group.visible = false;
     return p;
   });
 
@@ -310,8 +312,33 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   put('white', new THREE.CylinderGeometry(0.045, 0.038, 0.1, 16), 2.42, 0.5, 1.02);
   put('white', new THREE.TorusGeometry(0.028, 0.007, 6, 14), 2.47, 0.5, 1.02);
 
+  // By the door: a row of pegs with a scarf, a satchel and a lantern. Over the shelf: a wreath of spruce.
+  put('dark', plank(0.06, 0.1, 1.5), 4.8, 1.72, -2.3);
+  for (let i = 0; i < 4; i += 1) put('pale', new THREE.CylinderGeometry(0.016, 0.02, 0.12, 10).rotateZ(Math.PI / 2 - 0.25), 4.73, 1.72, -2.85 + i * 0.37);
+  for (const [z, tall] of [[-2.9, 0.82], [-2.8, 0.66]]) put('red', plank(0.03, tall, 0.1, 2), 4.7, 1.72 - tall / 2, z);
+  put('ochre', plank(0.1, 0.27, 0.36, 2), 4.68, 1.16, -2.12);
+  put('clay', plank(0.112, 0.15, 0.37, 2), 4.68, 1.235, -2.12);
+  put('iron', plank(0.012, 0.035, 0.05), 4.62, 1.17, -2.12);
+  put('dark', new THREE.TorusGeometry(0.15, 0.011, 6, 24, Math.PI).scale(1, 2.6, 1).rotateY(Math.PI / 2), 4.7, 1.3, -2.12);
+  put('iron', new THREE.CylinderGeometry(0.07, 0.085, 0.03, 18), 4.68, 1.36, -1.74);
+  put('iron', new THREE.ConeGeometry(0.085, 0.07, 18), 4.68, 1.6, -1.74);
+  put('iron', new THREE.TorusGeometry(0.05, 0.006, 6, 18).rotateY(Math.PI / 2), 4.68, 1.67, -1.74);
+  for (let i = 0; i < 46; i += 1) {
+    const a = (i / 46) * Math.PI * 2;
+    put('leaf', new THREE.SphereGeometry(0.03, 7, 5).scale(0.5, 2.6, 0.5).rotateX(a + 0.9 + (i % 3) * 0.35).translate(0, Math.sin(a) * 0.21, Math.cos(a) * 0.21), 4.77 - (i % 2) * 0.03, 2.35, 2.3);
+  }
+  for (const a of [1.2, 1.5, 1.8]) put('red', new THREE.SphereGeometry(0.022, 10, 8), 4.72, 2.35 - Math.sin(a) * 0.21, 2.3 + Math.cos(a) * 0.21);
+
+  // Soft dark under everything that stands, and along the foot of the walls.
+  const patches: Patch[] = [
+    [0, -3.85, 10.6, 1.3, 0, 0.6], [0, 3.85, 10.6, 1.3, 0, 0.6], [-4.85, 0, 1.3, 9, 0, 0.6], [4.85, 0, 1.3, 9, 0, 0.6],
+    [0.34, -1.8, 1.7, 1.25, 0, 0.68], [1.46, -1.8, 1.6, 1.25, 0, 0.68], [CHAIR.x, CHAIR.z, 1.15, 1.25, CHAIR.yaw, 0.7], [2.45, 1.05, 0.95, 0.95, 0, 0.75],
+    [-1.36, -2.36, 1.3, 1.05, 0.24, 0.55], [-4.3, -1.86, 1.05, 1.2, 0, 0.55], [-4.5, 3.5, 1.1, 1.1, 0, 0.7], [0, 2.75, 3.4, 1.7, 0, 0.6], [1.88, 3.42, 1.1, 0.9, 0, 0.7], [4.62, 2.3, 0.7, 2.4, 0, 0.5],
+  ];
+  scene.add(floorPatches(kit, patches, 0.017));
+
   for (const [stuff, pile] of piles) {
-    const merged = mergeGeometries(pile.map((g) => (g.index ? g : g)));
+    const merged = mergeGeometries(pile);
     const mesh = new THREE.Mesh(merged, materials[stuff]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -379,10 +406,25 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
   lamp.position.set(0.4, 2.3, -0.6);
   const hearth = new THREE.PointLight(0xff8a3c, 6, 8, 1.8);
   hearth.position.set(0, 0.75, 2.85);
-  // Daylight thrown back into the room by the bright valley.
-  const spill = new THREE.PointLight(0xffffff, 4, 9, 1.6);
-  spill.position.set(-0.3, 1.9, -2.7);
-  scene.add(shade, bulb, cord, lamp, hearth, spill);
+  // Daylight from the valley, let in by the window and the door and by nothing else, so that
+  // everything in the room throws a soft shadow away from them. A little of it comes back off the walls.
+  const daylight = new THREE.SpotLight(0xffffff, 20, 17, 0.86, 0.6, 1.1);
+  daylight.position.set(0.25, 2.75, -8.2);
+  daylight.target.position.set(0.25, 0.75, 0);
+  daylight.castShadow = true;
+  daylight.shadow.mapSize.set(1024, 1024);
+  daylight.shadow.camera.near = 2.4;
+  daylight.shadow.camera.far = 14;
+  daylight.shadow.bias = -0.0008;
+  daylight.shadow.normalBias = 0.03;
+  daylight.shadow.radius = 2;
+  daylight.shadow.autoUpdate = false;
+  const back = new THREE.PointLight(0xffffff, 3, 12, 1.2);
+  back.position.set(0.3, 2.3, 0.9);
+  scene.add(shade, bulb, cord, lamp, hearth, daylight, daylight.target, back);
+  const shafts = buildShafts(scene, WINDOW, kit.quality === 'low' ? 10 : 26);
+  const white = new THREE.Color(1, 1, 1);
+  let frame = 0;
 
   const solids: Solid[] = [
     { x0: -5.4, x1: DOOR.x0, z0: -4.2, z1: -3.6 }, { x0: DOOR.x1, x1: 5.4, z0: -4.2, z1: -3.8 },
@@ -404,17 +446,21 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, makeBrushes: ReturnTyp
     water: { at: jarAt, material: water },
     bowl: bowlAt,
     fire: new THREE.Vector3(0, 0.6, 3.1),
-    update(clock, day, dusk, rocking) {
+    update(clock, day, light, rocking, sunDirection, gloom) {
+      const dusk = light.lamp;
       const flicker = 0.84 + 0.1 * Math.sin(clock * 9.3) + 0.06 * Math.sin(clock * 23 + 1);
-      flames.forEach((flame, i) => {
-        flame.scale.set(1 + 0.2 * Math.sin(clock * 6 + i), 0.72 + 0.34 * Math.sin(clock * (7 + i * 0.7) + i * 2) + (i === 2 || i === 3 ? 0.35 : 0), 1);
-        flame.rotation.z = Math.sin(clock * 5 + i * 1.7) * 0.16;
-      });
+      flames.update(clock, 0.86 + flicker * 0.2 + dusk * 0.12);
+      shafts.update(clock, sunDirection, light, gloom);
       embers.emissiveIntensity = 1.2 + flicker * 0.7;
-      hearth.intensity = (5 + dusk * 8) * flicker;
-      lamp.intensity = dusk * 15;
+      hearth.intensity = (5 + dusk * 5) * flicker;
+      lamp.intensity = dusk * 11;
       bulbMaterial.emissiveIntensity = 0.3 + dusk * 4;
-      spill.intensity = 11 * (1 - dusk * 0.74);
+      daylight.intensity = 20 * (1 - dusk * 0.72);
+      daylight.color.copy(light.horizon).lerp(white, 0.45);
+      back.intensity = 5.6 * (1 - dusk * 0.7);
+      back.color.copy(daylight.color);
+      frame += 1;
+      daylight.shadow.needsUpdate = frame % 3 === 1;
       const time = 7 + day * 12.5;
       hours.rotation.z = -(time / 12) * Math.PI * 2;
       minutes.rotation.z = -(time % 1) * Math.PI * 2;

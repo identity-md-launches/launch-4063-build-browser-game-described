@@ -2,6 +2,7 @@
 // from a cool morning to a gold and rose sunset seen through the big window.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import { HAZE } from './air';
 
 interface Hour { t: number; zenith: THREE.Color; middle: THREE.Color; horizon: THREE.Color; sun: THREE.Color; bright: number; ambient: number; lamp: number }
 const hour = (t: number, zenith: number, middle: number, horizon: number, sun: number, bright: number, ambient: number, lamp: number): Hour =>
@@ -67,7 +68,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
   dome.renderOrder = -10;
   scene.add(dome);
 
-  const fog = new THREE.FogExp2(0xffffff, 0.00165);
+  const fog = new THREE.FogExp2(0xffffff, HAZE);
   scene.fog = fog;
   const sun = new THREE.DirectionalLight(0xffffff, 3);
   sun.castShadow = true;
@@ -81,6 +82,10 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
   sun.shadow.camera.far = 170;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.035;
+  // Drawn afresh every other frame: nothing out there moves fast enough for it to show.
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
+  let frame = 0;
   scene.add(sun, sun.target);
   const ambient = new THREE.HemisphereLight(0xffffff, 0x6d6040, 1);
   scene.add(ambient);
@@ -122,7 +127,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
       uniforms.uLate.value = Math.max(0, (day - 0.68) / 0.32);
       dome.position.copy(viewer);
       fog.color.copy(light.horizon).lerp(uniforms.uMiddle.value, 0.45);
-      fog.density = 0.00165 * (1 + weather.gloom * 3.5 + weather.mist * 4);
+      fog.density = HAZE * (1 + weather.gloom * 5 + weather.mist * 6);
       sun.color.copy(light.sun);
       sun.intensity = light.bright;
       ambient.color.copy(light.zenith).lerp(light.horizon, 0.5);
@@ -131,6 +136,8 @@ export function buildSky(kit: Kit, scene: THREE.Scene): Sky {
       centre.set(Math.round(viewer.x / 8) * 8, -1, Math.min(-10, Math.round((viewer.z - 12) / 8) * 8));
       sun.target.position.copy(centre);
       sun.position.copy(centre).addScaledVector(direction, 90);
+      frame += 1;
+      if (frame % 2 === 0) sun.shadow.needsUpdate = true;
     },
   };
 }

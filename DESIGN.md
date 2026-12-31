@@ -20,10 +20,11 @@ whatever the player does.
 | --- | --- | --- |
 | Morning, `day` 0 to 0.13 | 7:00 to 8:40 | Mist on the valley lifts; the hint teaches dip, dab, three trees |
 | `day` 0.1, 0.32, 0.54, 0.74, 0.9 | | The squirrel comes to the sill and waits about 40 s |
-| Shower, `SHOWER` 0.42 to 0.57 | 12:15 to 2:10 | Grey sky, thicker haze, rain round the cabin, patter on the roof; acorns fall five times as fast |
+| Shower, `SHOWER` 0.42 to 0.57 | 12:15 to 2:10 | Grey sky, mist along the valley floor, rain round the cabin, patter on the roof; acorns fall five times as fast |
 | After the rain | 2:10 | 2 wildflower patches, plus one for each painted cloud (at most 7) |
 | Rainbow, `BOW` 0.55 to 0.74 | 2:00 to 4:15 | A rainbow over the valley |
-| Late, from 0.84 | 5:30 | Gold light, fireflies, crickets |
+| Afternoon, from about 0.45 | 1:00 | The sun has crossed to the valley side: shafts of light come in at the window |
+| Late, from 0.84 | 5:30 | Gold light, fireflies, crickets; the tune drops an octave |
 | Sunset, 1 | 7:30 | The painting goes on the wall and the end screen sums up the day |
 
 Three rules hold it together:
@@ -100,14 +101,19 @@ only inside `free`.
 | `upright` | up to 600px wide, portrait | top left of the free area, 12px margin | under the crosshair |
 | `short` | up to 500px tall, landscape | top left of the free area, 12px margin | under the crosshair |
 
-- Aims card (`state.aims`), 236px wide at most, 30px heading plus a 22px row per aim (`ROW`): on a
+- On `upright` and `short` the aims card shows for the first 11 s and for 3 s when an aim is met, so
+  the view stays clear. The `Aims` counter never leaves. On `wide` the card stays.
+- An upright phone starts the day 1.15 m further back, so that canvas and palette are both in view.
+  Hands reach 4.4 m (`REACH`, `index.ts`), which covers every brush from either starting spot.
+- Aims card (`state.aims`), 272px wide at most, 30px heading plus a 22px row per aim (`ROW`): on a
   wide view under the brush card at the right; on an upright phone under the brush card at the
   left, and the prompt moves below it; on a phone on its side with more than 520px free, at the
   top right beside the brush card. Without room it is left out; the `Aims` counter stays.
 - Sitting in the chair moves the prompt to the foot of the view and hides the card (`low: sitting`).
 - Without enough room the card is left out rather than overlapped.
 - The camera widens with the shape of the view (`resize`): 76 degrees when narrower than 0.8,
-  62 normally, 54 when wider than 1.95. Title and end views have their own upright framing.
+  62 normally, 54 when wider than 1.95. The title has its own upright framing, and the end view
+  (`placeEndCamera`) puts the hung painting beside the panel, or above it on an upright phone.
 - Kit panel: `min(460px, 100%)` wide, padding 22/26/24px, 18/18/20px on phones. It scrolls when a
   view is too short for it.
 
@@ -115,9 +121,18 @@ only inside `free`.
 
 - **HUD:** flat. One translucent back, no shadow, no border.
 - **Kit panel:** 1px light border and a soft shadow; pause and settings blur the view behind.
-- **World:** one sun shadow map, light from an environment made in code (`reflections`,
-  `textures.ts`), haze with distance, and a restrained glow (strength 0.32, threshold 1.15). Every
-  pixel is held to 6.0 before the glow. "Low" quality skips the glow and draws directly.
+- **World light:** the sun (`sky.ts`, 4096 shadow map at high, 2048 at medium, redrawn every other
+  frame) and daylight let in by the window and door (`daylight`, `studio.ts`, a shadowed spot light
+  outside the wall, redrawn every third frame). A fill light, the lamp and the hearth have no shadows.
+  `scene.environment` is made in code (`reflections`, `textures.ts`).
+- **Contact:** soft dark patches under everything that stands (`ground.ts`): furniture, wall feet and
+  Bob indoors, trees and cabins on their slopes outdoors. They work at every quality, so the scene
+  still sits on the ground at low, where the kit turns shadows off.
+- **Air** (`air.ts`): `HAZE` 0.00165 is the haze of distance. Anything above that is mist, and mist
+  has a height: full below -5 m, almost gone at 26 m, so peaks stand clear of it. Shafts of light come
+  from the window only when the sun faces it. The flames are three sheets of moving noise.
+- **Glow:** strength 0.32, threshold 1.15, every pixel held to 6.0 first, corners 27% darker at most.
+  Low quality skips the composer and draws directly.
 
 ## Shapes
 
@@ -127,6 +142,9 @@ only inside `free`.
 - World: hand-made and a little uneven. Logs, stones, leaves, needles and brush hairs are built from
   geometry with painted textures, never plain boxes. Surface colour varies through `shaded()`
   (`src/game/shapes.ts`).
+- Foliage: a rough body for mass, then loose leaves or needle sprigs (`leaves()`, `shapes.ts`) to break
+  the outline. Both faces of a leaf are lit alike (`sway(..., thin)`, `terrain.ts`).
+- Figures are built from many parts, then `fuse()` joins the still ones, one draw for each material.
 
 ## Components
 
@@ -143,9 +161,16 @@ only inside `free`.
 
 World pieces: `acorns.ts` (acorns falling, lying with a gold glint, gathered within 1.35 m, and
 the bowl showing the count), `weather.ts` (rain streaks that never fall indoors, the rainbow),
-`studio.ts` (room), `bob.ts`, `squirrel.ts`, `brushes.ts`, `terrain.ts`, `sky.ts`,
+`studio.ts` (room), `bob.ts`, `squirrel.ts`, `butterflies.ts` (they come for the flowers, between
+morning and dusk, and not in the rain), `brushes.ts`, `terrain.ts`, `sky.ts`, `air.ts`, `ground.ts`,
 `valley.ts` (what grows outside), `painting.ts` (the same things as brush strokes), `motes.ts`
-(sparks, dust, fireflies), `audio.ts`, `archive.ts` (the last three paintings, hung in the cabin).
+(sparks, dust, seeds, rain splashes, fireflies), `audio.ts`, `archive.ts` (the last three paintings,
+hung in the cabin; Bob's own fill the frames until then).
+
+Sound (`audio.ts`): everything goes through one gain (2.3) and a gentle compressor into
+`kit.audio.out`. Under it all are wind, leaves, fire and rain. The tune is eight written phrases over
+four chords, a bar of twelve beats at a time, scheduled a whole bar ahead so a slow frame cannot make
+it stumble. The more has been painted (`painted`), the fuller the picking; it thins out in the rain.
 
 With reduced motion there is no head bob, chair rock, title drift, brush sway or shake; the painting
 appears on the wall instead of crossing the room, and the end view does not pan.
@@ -159,6 +184,8 @@ appears on the wall instead of crossing the room, and the end view does not pan.
 - Don't add a timer warning, a fail state, a price or a lock. An aim is never required and missing
   one costs nothing.
 - Do give every action an answer the same frame: a sound, motes at the spot, and a caption or count.
+- Do give every small object a small `bumpScale`; a large one turns it black at a distance.
+- Do leave one faint pixel on the HUD canvas (`wipe()`), or a browser may go on showing its last picture.
 - Don't change `lay.ts` for looks alone. Both the canvas and the valley depend on it.
 
 To add a thing to paint: add its `Kind` in `lay.ts` and say where it stands in `placeOf`; add a brush
@@ -167,36 +194,40 @@ give Bob a line in `lines.ts`; count it in `finish()` and `snapshot()` in `index
 
 ## Validation
 
-See the README section "Checks run" for commands and results. In short, for this stage:
+Commands and results are in the README under "Checks run". Every rendered observation here comes from
+the built `dist/` in headless Chromium with software WebGL (SwiftShader).
 
 ### Interface review (Better Interface, six domains)
 
-The game's own interface is the HUD canvas (`overlay.ts`) and its text (`index.ts`, `lines.ts`);
-the screens belong to the read-only kit. No browser could run on this machine (headless Chromium
-core-dumped at launch inside the sandbox), so every rendered check below is from source and
-computation, not from a screenshot.
+The game's own interface is the HUD canvas (`overlay.ts`), its text (`index.ts`, `lines.ts`) and the
+framing of the title and end views. The screens belong to the read-only kit.
 
 | Domain | Coverage | Outcome |
 | --- | --- | --- |
-| Accessibility | Checked from source: done state shown by shape (filled check) as well as colour; reduced motion still honoured (no new camera motion; aim feedback is a fade and motes); every declared action (`primary`, `use`, `secondary`) does something | Fixed: 1 |
-| Layout | Checked from source: aims card placed from `layout().free` for wide, upright and short; the prompt moves below it on phones | No other finding. Rendered widths not verified |
-| Writing | Checked: aims, prompts, hints, captions, end lines; one term per thing ("acorn", "aims") | Fixed: 2, 3 |
-| Typography | Checked: the card reuses the HUD's two sizes (13, 15) and weights 400/500/600; long text cut by `fit()` | No finding |
-| Colors | Checked: contrast computed for every new text pair | Fixed: 1 |
-| UI | Checked: aims card states (open, met, just met), same corner radius (14px) and back as the brush card | No finding |
+| Accessibility | Keyboard, touch and controller each played; reduced motion on; done state shown by shape as well as colour; captions for every spoken line | Fixed: 3 |
+| Layout | Screenshots at 1280 by 720, 390 by 844 and 844 by 390 from title to end screen; the probe adds 320, 390 and 1440 | Fixed: 1, 2, 4, 5 |
+| Writing | Title, tagline, briefing, aims, prompts, hints, captions, end lines read in place | Fixed: 1, 4 |
+| Typography | HUD keeps two sizes (13, 15); probe counts one face and two sizes on the title | No finding |
+| Colors | Probe contrast check; HUD pairs computed (see Colors) | No finding |
+| UI | Card, prompt, ring, met aim, end of day | Fixed: 6 |
 
-1. MEDIUM, `src/game/overlay.ts` (aim count): a met aim's count was drawn in `GOLD`, 3.04:1 over a
-   bright sky. Counts are now `INK` and read `Done`; the gold check carries the state.
-2. LOW, `src/game/index.ts` `speak()`: the first planting could open with "He planted another".
-   Story lines (`IN_ORDER`) now start at their first line.
-3. LOW, `src/game/lines.ts`: with no clouds painted, Bob still thanked the player's clouds for the
-   rain. Two lines (`sprinkle`, `sprout`) cover that case.
+1. HIGH, `src/game/overlay.ts` (aims card): the first aim was cut short and ran into "Done", because
+   the room was measured for `4/4`. The label is measured as drawn, the text is shorter, the card wider.
+2. MEDIUM, `src/game/index.ts` (`listed`): the aims card covered the window on an upright phone. It now
+   shows only at first and when an aim is met.
+3. MEDIUM, `src/game/index.ts` (`REACH`): the squirrel and, from the upright start, the brush rack were
+   out of arm's reach. One reach of 4.4 m now covers them.
+4. MEDIUM, `src/game/index.ts` (`finish`): result values such as "0 from 0 acorns" wrapped over three
+   lines on a phone on its side. Each value is now one short number.
+5. MEDIUM, `src/game/index.ts` (`placeEndCamera`): the end panel hid the hung painting on phones.
+6. MEDIUM, `src/game/overlay.ts` (`wipe`): headless Chromium kept showing the brush card and the aims
+   over the ending after the canvas was cleared.
 
-Open: the kit's viewport tag turns off pinch zoom (`index.html`, platform-owned); the kit panel
-uses a border and a shadow together (`src/platform/shell.css`).
+Open, all in read-only kit files: the panel uses a border and a shadow together (the probe's one failed
+check, `src/platform/shell.css`); the viewport tag turns off pinch zoom (`index.html`); a controller's
+Start pauses but cannot resume, because the kit does not read the controller while paused.
 
 ### Not checked
 
-Any rendered view (screenshots at 320, 390 and 1440, the design probe), frame rate, real phones,
-Safari and Firefox, a physical controller, a screen reader, 200% zoom, forced colours, and the sound
-by ear.
+Frame rate on a real graphics card, real phones, Safari and Firefox, a physical controller, a screen
+reader, 200% zoom, forced colours, and the sound by ear (its level was measured).

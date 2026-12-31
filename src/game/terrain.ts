@@ -11,8 +11,10 @@ import { foliageTexture, groundTexture, makeRng, rippleTexture, stoneTexture } f
 /** One clock for everything that sways, shared by every material that uses it. */
 export const breeze = { value: 0 };
 
-/** Makes a material lean with the wind, more the higher up the shape it is. */
-export function sway(material: THREE.MeshStandardMaterial, amount: number): THREE.MeshStandardMaterial {
+/** Makes a material lean with the wind, more the higher up the shape it is. thin is for blades and leaves: both faces are lit alike. */
+export function sway(material: THREE.MeshStandardMaterial, amount: number, thin = false): THREE.MeshStandardMaterial {
+  // Without a key of its own, every material made here would share the first one's program, and its sway.
+  material.customProgramCacheKey = () => `sway ${amount} ${thin}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uBreeze = breeze;
     shader.vertexShader = `uniform float uBreeze;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -22,6 +24,7 @@ export function sway(material: THREE.MeshStandardMaterial, amount: number): THRE
         transformed.x += (sin(uBreeze * 1.3 + swayPhase) + 0.4 * sin(uBreeze * 3.1 + swayPhase * 2.0)) * swayUp;
         transformed.z += cos(uBreeze * 1.1 + swayPhase) * swayUp * 0.5;
       #endif`);
+    if (thin) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize(vNormal);\n  nonPerturbedNormal = normal;');
   };
   return material;
 }
@@ -63,15 +66,23 @@ export function buildTerrain(kit: Kit, scene: THREE.Scene): Terrain {
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
   geometry.computeVertexNormals();
   const soil = groundTexture(kit, 12);
-  const ground = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: soil, bumpMap: soil, bumpScale: 0.6, vertexColors: true, roughness: 0.96, envMapIntensity: 0.35 }));
+  const turf = new THREE.MeshStandardMaterial({ map: soil, bumpMap: soil, bumpScale: 0.6, vertexColors: true, roughness: 0.96, envMapIntensity: 0.35 });
+  // Close by, the same texture again at a seventh of the size, so the ground underfoot has grain to it.
+  turf.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      #ifdef USE_FOG
+        diffuseColor.rgb *= mix(vec3(1.0), texture2D(map, vMapUv * 7.3).rgb * 1.9, 1.0 - smoothstep(5.0, 48.0, vFogDepth));
+      #endif`);
+  };
+  const ground = new THREE.Mesh(geometry, turf);
   ground.receiveShadow = true;
   scene.add(ground);
 
   // The lake.
   const ripples = rippleTexture(kit, 5);
   ripples.repeat.set(7, 5);
-  const water = new THREE.MeshStandardMaterial({ color: 0x1f78ad, roughness: 0.16, metalness: 0.1, normalMap: ripples, envMapIntensity: 1 });
-  water.normalScale.set(0.35, 0.35);
+  const water = new THREE.MeshStandardMaterial({ color: 0x1f78ad, roughness: 0.1, metalness: 0.15, normalMap: ripples, envMapIntensity: 1.3 });
+  water.normalScale.set(0.55, 0.55);
   const lake = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), water);
   lake.scale.set(LAKE.rx * 1.2, 1, LAKE.rd * 1.2);
   lake.position.set(LAKE.x, LAKE.level, -LAKE.d);
@@ -80,28 +91,29 @@ export function buildTerrain(kit: Kit, scene: THREE.Scene): Terrain {
 
   // Grass.
   const blades: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 7; i += 1) {
-    const blade = new THREE.PlaneGeometry(0.075, 1, 1, 1).translate(0, 0.5, 0);
+  for (let i = 0; i < 8; i += 1) {
+    const blade = new THREE.PlaneGeometry(0.05, 1, 1, 2).translate(0, 0.5, 0);
     const p = blade.attributes.position;
     for (let k = 0; k < p.count; k += 1) {
       const y = p.getY(k);
-      p.setX(k, p.getX(k) * (1 - y * 0.85));
-      p.setZ(k, y * y * 0.35);
+      p.setX(k, p.getX(k) * (1 - y * y * 0.9));
+      p.setZ(k, y * y * (0.22 + (i % 3) * 0.13));
     }
-    blade.scale(1, 0.6 + rand() * 0.5, 1).rotateY((i / 7) * Math.PI * 2).translate(Math.cos(i * 2.4) * 0.16, 0, Math.sin(i * 2.4) * 0.16);
+    blade.scale(1, 0.6 + rand() * 0.5, 1).rotateY(i * 2.1).translate(Math.cos(i * 2.4) * 0.06 * Math.sqrt(i), 0, Math.sin(i * 2.4) * 0.06 * Math.sqrt(i));
     blades.push(blade);
   }
   const tuft = mergeGeometries(blades);
-  // Both faces of a blade share the same upward normals, so neither side is ever lit from below.
-  const faces = Array.from(tuft.index ? tuft.index.array : []);
-  const flipped: number[] = [];
-  for (let i = 0; i < faces.length; i += 3) flipped.push(faces[i], faces[i + 2], faces[i + 1]);
-  tuft.setIndex([...faces, ...flipped]);
+  // Every blade is lit as the open ground is, so neither side of one is ever lit from below.
   const up = tuft.attributes.normal;
   for (let i = 0; i < up.count; i += 1) up.setXYZ(i, 0, 1, 0);
+  // Dark at the root and bright at the tip, so the meadow has depth.
+  const rise = tuft.attributes.position;
+  const shade = new Float32Array(rise.count * 3);
+  for (let i = 0; i < rise.count; i += 1) shade.fill(0.42 + 0.78 * Math.min(1, rise.getY(i)), i * 3, i * 3 + 3);
+  tuft.setAttribute('color', new THREE.BufferAttribute(shade, 3));
   const leaf = foliageTexture(kit, 8);
   const count = quality === 'high' ? 6500 : quality === 'medium' ? 3600 : 1100;
-  const grass = new THREE.InstancedMesh(tuft, sway(new THREE.MeshStandardMaterial({ map: leaf, roughness: 0.9, envMapIntensity: 0.3 }), 0.09), count);
+  const grass = new THREE.InstancedMesh(tuft, sway(new THREE.MeshStandardMaterial({ map: leaf, vertexColors: true, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.3 }), 0.09, true), count);
   const matrix = new THREE.Matrix4();
   const turn = new THREE.Quaternion();
   const Y = new THREE.Vector3(0, 1, 0);
@@ -119,7 +131,6 @@ export function buildTerrain(kit: Kit, scene: THREE.Scene): Terrain {
   }
   grass.count = made;
   grass.receiveShadow = true;
-  grass.frustumCulled = false;
   scene.add(grass);
 
   // Rocks by the path and the shore.
@@ -164,7 +175,6 @@ export function buildTerrain(kit: Kit, scene: THREE.Scene): Terrain {
       matrix.compose(new THREE.Vector3(x, heightAt(x, -d) - 0.4, -d), turn.setFromAxisAngle(Y, rand() * 6.28), new THREE.Vector3(s * 0.9, s * (0.95 + rand() * 0.4), s * 0.9));
       woods.setMatrixAt(i, matrix);
     }
-    woods.frustumCulled = false;
     scene.add(woods);
   };
   wood(true, quality === 'low' ? 40 : 90);

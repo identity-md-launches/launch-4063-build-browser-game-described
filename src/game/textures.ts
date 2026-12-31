@@ -255,14 +255,14 @@ export function cloudTexture(kit: Kit, seed: number): THREE.CanvasTexture {
   const canvas = kit.canvas2d(512, 256);
   const ctx = context(canvas);
   const rand = makeRng(seed);
-  const lobes = Array.from({ length: 6 }, (_, i) => ({ x: 105 + i * 60 + rand() * 24, h: (40 + rand() * 74) * (1 - Math.abs(i - 2.5) * 0.17) }));
+  const lobes = Array.from({ length: 6 }, (_, i) => ({ x: 105 + i * 60 + rand() * 24, h: (74 + rand() * 62) * (1 - Math.abs(i - 2.5) * 0.17) }));
   for (let i = 0; i < 420; i += 1) {
     const lobe = lobes[Math.floor(rand() * lobes.length)];
     const up = rand();
     const r = 11 + rand() * 25 * (1 - up * 0.4);
     const x = lobe.x + (rand() - 0.5) * 82 * (1 - up * 0.6);
     const y = 184 - up * lobe.h - rand() * 8;
-    const v = Math.floor(188 + up * 67);
+    const v = Math.floor(212 + Math.min(1, up * 1.25) * 43);
     const dab = ctx.createRadialGradient(x - r * 0.2, y - r * 0.3, 0, x, y, r);
     dab.addColorStop(0, `rgba(${v}, ${v}, ${Math.min(255, v + 8)}, 0.5)`);
     dab.addColorStop(0.55, `rgba(${v}, ${v}, ${Math.min(255, v + 8)}, 0.24)`);

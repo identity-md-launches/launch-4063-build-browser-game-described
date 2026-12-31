@@ -31,22 +31,34 @@ npx vite preview  # serve the built dist/ locally
 
 `dist/` uses relative asset URLs (`base: './'`), so it works from any static host or sub-path.
 
-## Checks run (stage 2)
+## Checks run (stage 3)
 
-| Command or check | Result |
+Run on the final `dist/`. The browser was headless Chromium with software WebGL (SwiftShader), driven by
+Playwright scripts in `test/scratch/` (not committed) that step the game's clock, so a whole day plays
+in about a minute.
+
+| Check | Result |
 | --- | --- |
-| `npm run build` | Pass: `source check: src/game is clean (21 files)`, Vite built `dist/` |
+| `npm run build` | Pass: `source check: src/game is clean (24 files)`, Vite built `dist/` |
 | `npx tsc --noEmit -p .` | Pass, no output |
-| Headless day simulation (`test/scratch/sim.mjs`, not committed): the real game code bundled with esbuild and driven with a mocked kit at 20 steps a second, without rendering | See the next three rows |
-| Untouched day | Ended at 399.1 s with `won: true`; time counter reached 7:30 pm; wildflowers bloomed after the rain |
-| Sitting in the chair all day | Walked to the chair, sat (hint "Watch the valley"), ended at 309.1 s, `won: true` |
-| Scripted play: paint, walk out, gather, feed | 2 trees painted; 5 acorns lying after 40 s; 13 gathered; squirrel fed 4 times and planted 4 trees; aims "Gather six acorns" and "Squirrel plants two trees" met with their messages; result lines all within 24 characters |
-| Browser checks and the design probe (`taste.mjs`) | **Not run.** Playwright installed, but headless Chromium core-dumped at launch inside this machine's sandbox, so no screenshots, console check or rendered layout check at 320/390/1440 were made for this stage |
+| Keyboard and mouse, start to finish | Pass: painted 13 things of five kinds, mixed 5 colours, washed the brush, fed the squirrel, it planted a tree, gathered acorns on foot, sat in the chair, the day ended by itself at 309 s with `won: true`, "Play again" started afresh. Acorns fall at random, so a fixed, blind walk of 390 m found 8, 5, 3 and 2 of them in four runs; "Gather six acorns" was met in the run that found 8 and left open in the last |
+| Touch, 390 by 844 | Pass: drag to look, Use to dip, hold Paint for a tree, Brush then a cloud, left stick walks, pause and resume |
+| Controller (simulated) | Pass: X dips, RT paints, LT changes brush, stick walks, Start pauses. Start does not resume: the kit does not read the controller while paused, so Enter or a click does |
+| Screenshots at 1280 by 720, 390 by 844, 844 by 390, title to end screen | Nothing overlaps the kit's pieces and nothing is cut off, after the fixes listed in DESIGN.md |
+| Low quality with reduced motion, and medium quality | Both play to the end; low draws without shadows or post-processing and still reads |
+| Console, page errors, requests | No errors and no request beyond the page's own files. One three.js notice about the kit's shadow type |
+| Scene, high quality with 13 things painted | 384,000 to 576,000 triangles and 115 to 301 draw calls a frame, both shadow maps and the glow included; every lit surface textured (159 of 159) |
+| Sound level, measured at the output | Never silent. RMS 0.019 on an untouched morning, 0.07 while painting, 0.11 in the evening; peak 0.60, no clipping |
+| Design probe, `taste.mjs` | 15 of 16 checks pass. `chrome` fails on the kit panel's border and shadow together (`src/platform/shell.css`, read-only) |
 
-The simulation stubs the environment map (it needs a real GPU) and the audio and 2D canvas calls,
-so it validates rules, timing and counts, not looks or sound. `index.html` now has a title,
-description, `og:title`, `og:image` and favicon (inline SVG data, so no image files are added). The
-publisher rebuilds from `src/game` with its own platform files and its own `index.html`.
+**Not measured: frame rate on a real graphics card.** This machine has none. The game's own work takes
+about 1 ms a frame here with drawing left out, and the kit lowers the resolution if the rate falls.
+The sound was measured, not listened to. Real phones, Safari, Firefox and a physical controller were
+not tried.
+
+The publisher rebuilds from `src/game` with its own platform files and its own `index.html`. The
+`og:image` there is inline SVG data, because no image files are allowed; many link previews will not
+show it.
 
 ---
 

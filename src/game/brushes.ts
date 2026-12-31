@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { clothTexture, woodTexture } from './textures';
 import type { Kind } from './lay';
+import { fuse } from './shapes';
 
 export interface BrushKind { kind: Kind; name: string; paints: string; short: string }
 
@@ -49,7 +50,7 @@ export function buildBrushes(kit: Kit): () => BrushModel[] {
     const group = new THREE.Group();
     for (const mesh of heads(index, tip)) group.add(mesh);
     group.add(new THREE.Mesh(handle(index === 1 ? 0.013 : index === 3 ? 0.006 : 0.009, 0.1), paints[index]));
-    for (const mesh of group.children) mesh.castShadow = true;
+    fuse(group);
     return { group, tip };
   });
 }

@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Kit } from '../platform/kit/types';
 import type { BrushModel } from './brushes';
 import { PIGMENTS } from './palette';
+import { floorPatches } from './ground';
+import { fuse } from './shapes';
 import { BOB } from './studio';
 import { clothTexture, foliageTexture, makeRng, skinTexture, woodTexture } from './textures';
 
@@ -161,6 +163,10 @@ export function buildBob(kit: Kit, brush: BrushModel): Bob {
   });
   board.position.set(0.05, -0.05, 0.12);
   left.hand.add(board);
+
+  for (const still of [body, neck, head, jaw, right.shoulder, right.elbow, right.hand, left.shoulder, left.elbow, left.hand, board]) fuse(still);
+  fuse(group);
+  group.add(floorPatches(kit, [[0, 0.04, 0.95, 0.75, 0, 0.62], [0, 0.05, 0.42, 0.34, 0, 0.5]], 0.02));
 
   const look = new THREE.Vector3();
   let turn = 0;

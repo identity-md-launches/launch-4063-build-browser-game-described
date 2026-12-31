@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { SILL } from './studio';
+import { fuse } from './shapes';
 import { foliageTexture } from './textures';
 
 export type SquirrelMood = 'away' | 'coming' | 'waiting' | 'eating' | 'leaving' | 'asleep';
@@ -21,7 +22,7 @@ const PATIENCE = 42;
 
 export function buildSquirrel(kit: Kit, scene: THREE.Scene): Squirrel {
   const furMap = foliageTexture(kit, 120);
-  const fur = new THREE.MeshStandardMaterial({ color: 0xb5652f, map: furMap, bumpMap: furMap, bumpScale: 1.5, roughness: 0.95 });
+  const fur = new THREE.MeshStandardMaterial({ color: 0xd98244, map: furMap, bumpMap: furMap, bumpScale: 0.25, roughness: 0.9, envMapIntensity: 1.2, emissive: 0x3a1c0a, emissiveIntensity: 0.35 });
   const pale = new THREE.MeshStandardMaterial({ color: 0xf2dfc4, map: furMap, roughness: 0.95 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x17110e, map: furMap, roughness: 0.2 });
   const nut = new THREE.MeshStandardMaterial({ color: 0xc08a45, map: furMap, roughness: 0.6 });
@@ -67,6 +68,8 @@ export function buildSquirrel(kit: Kit, scene: THREE.Scene): Squirrel {
     const mixed = [0, 1, 2, 3].map((c) => curve[k][c] + (curve[k + 1][c] - curve[k][c]) * f);
     part(new THREE.SphereGeometry(mixed[3], 12, 9).scale(0.82, 1, 1), fur, tail, mixed[0], mixed[1], mixed[2]);
   }
+  for (const still of [tail, head, paws]) fuse(still, [snack]);
+  fuse(body);
   group.scale.setScalar(1.35);
   group.visible = false;
   scene.add(group);
